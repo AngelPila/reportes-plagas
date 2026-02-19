@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import {
   ScreenContainer,
   PrimaryButton,
   ReportSummaryCard,
   BotonGenerarPDF,
+  PlusIcon,
 } from '../components';
 import { theme } from '../theme/theme';
 import { PestReport } from '../types/reports';
@@ -15,6 +16,10 @@ interface DashboardScreenProps {
   onViewReport: (reportId: string) => void;
   loading?: boolean;
   error?: string | null;
+  isOnline?: boolean;
+  pendingReportsCount?: number;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -23,6 +28,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onViewReport,
   loading = false,
   error = null,
+  isOnline = true,
+  pendingReportsCount = 0,
+  refreshing = false,
+  onRefresh,
 }) => {
 
   /**
@@ -34,47 +43,85 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   return (
-    <ScreenContainer scrollable>
-      <View style={styles.header}>
-        <Text style={styles.title}>Reportes de Plagas</Text>
-        <Text style={styles.subtitle}>
-          Gestión de inspecciones técnicas
-        </Text>
+    <ScreenContainer scrollable refreshing={refreshing} onRefresh={onRefresh}>
+      {/* Header Section */}
+      <View style={styles.headerCard}>
+        <View style={styles.headerContent}>
+          <View style={styles.titleSection}>
+            <Text style={styles.title}>Panel de Control</Text>
+            <Text style={styles.subtitle}>Gestión Profesional de Servicios</Text>
+          </View>
+          
+          {/* Stats Bar */}
+          <View style={styles.statsBar}>
+            <View style={styles.statItem}>
+              <Text style={styles.statValue}>{reports.length}</Text>
+              <Text style={styles.statLabel}>Reportes</Text>
+            </View>
+            
+            <View style={styles.statDivider} />
+            
+            <View style={styles.statItem}>
+              <View style={[styles.statusDot, isOnline ? styles.statusOnline : styles.statusOfflineIndicator]} />
+              <Text style={styles.statLabel}>{isOnline ? 'En Línea' : 'Sin Conexión'}</Text>
+            </View>
+            
+            {pendingReportsCount > 0 && (
+              <>
+                <View style={styles.statDivider} />
+                <View style={styles.statItem}>
+                  <View style={styles.pendingIndicator}>
+                    <Text style={styles.pendingCount}>{pendingReportsCount}</Text>
+                  </View>
+                  <Text style={styles.statLabel}>Pendientes</Text>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
       </View>
 
-      <View style={styles.newReportSection}>
+      {/* Action Section */}
+      <View style={styles.actionSection}>
         <PrimaryButton
-          label="➕ Nuevo Reporte"
+          label="Crear Nuevo Reporte"
           onPress={onCreateReport}
           size="lg"
         />
       </View>
 
+      {/* Reports List Section */}
       <View style={styles.listSection}>
-        <Text style={styles.sectionTitle}>Reportes Recientes</Text>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Historial de Servicios</Text>
+          {!loading && reports.length > 0 && (
+            <Text style={styles.sectionCount}>{reports.length} total</Text>
+          )}
+        </View>
 
         {error && (
           <View style={styles.errorContainer}>
-            <Text style={styles.errorText}>
-              ⚠️ Error al cargar reportes: {error}
-            </Text>
+            <View style={styles.errorIcon}>
+              <Text style={styles.errorIconText}>!</Text>
+            </View>
+            <View style={styles.errorContent}>
+              <Text style={styles.errorTitle}>Error de Carga</Text>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
           </View>
         )}
 
         {loading && (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
-            <Text style={styles.loadingText}>Cargando reportes...</Text>
+            <Text style={styles.loadingText}>Cargando información...</Text>
           </View>
         )}
 
         {!loading && reports.length > 0 && (
-          <FlatList
-            data={reports}
-            keyExtractor={(item) => item.id}
-            scrollEnabled={false}
-            renderItem={({ item }) => (
-              <View style={styles.reportItem}>
+          <>
+            {reports.map((item) => (
+              <View key={item.id} style={styles.reportItem}>
                 <ReportSummaryCard
                   clientName={item.clientName}
                   reportDate={new Date(item.serviceDate).toLocaleDateString(
@@ -84,7 +131,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   onPress={() => onViewReport(item.id)}
                 />
                 
-                {/* Botón para generar PDF */}
                 <View style={styles.pdfButtonContainer}>
                   <BotonGenerarPDF
                     report={item}
@@ -92,16 +138,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   />
                 </View>
               </View>
-            )}
-          />
+            ))}
+          </>
         )}
 
         {!loading && reports.length === 0 && !error && (
-          <View style={styles.emptyState}>
+          <TouchableOpacity 
+            style={styles.emptyState}
+            onPress={onCreateReport}
+            activeOpacity={0.7}
+          >
+            <View style={styles.emptyStateIcon}>
+              <PlusIcon width={48} height={48} color={theme.colors.neutral.dark} />
+            </View>
+            <Text style={styles.emptyStateTitle}>Panel Vacío</Text>
             <Text style={styles.emptyStateText}>
-              No hay reportes aún.{'\n'}Crea uno nuevo para comenzar.
+              Comienza creando tu primer reporte de inspección
             </Text>
-          </View>
+            <Text style={styles.emptyStateHint}>
+              Toca aquí para crear un reporte
+            </Text>
+          </TouchableOpacity>
         )}
       </View>
     </ScreenContainer>
@@ -109,47 +166,163 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  header: {
-    marginBottom: theme.spacing.lg,
+  headerCard: {
+    backgroundColor: theme.colors.neutral.white,
+    borderRadius: theme.spacing.md,
+    padding: theme.spacing.lg,
+    marginBottom: theme.spacing.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  headerContent: {
+    gap: theme.spacing.md,
+  },
+  titleSection: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+    paddingBottom: theme.spacing.md,
   },
   title: {
-    fontSize: theme.typography.sizes['3xl'],
+    fontSize: theme.typography.sizes['2xl'],
     fontWeight: '700',
     color: theme.colors.primary,
-    marginBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+    letterSpacing: -0.5,
   },
   subtitle: {
-    fontSize: theme.typography.sizes.base,
+    fontSize: theme.typography.sizes.sm,
     color: theme.colors.neutral.dark,
     fontWeight: '400',
+    letterSpacing: 0.2,
   },
-  newReportSection: {
+  statsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingTop: theme.spacing.xs,
+  },
+  statItem: {
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+  },
+  statValue: {
+    fontSize: theme.typography.sizes['2xl'],
+    fontWeight: '700',
+    color: theme.colors.primary,
+  },
+  statLabel: {
+    fontSize: theme.typography.sizes.xs,
+    color: theme.colors.neutral.dark,
+    fontWeight: '500',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  statDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: theme.colors.border,
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginBottom: theme.spacing.xs,
+  },
+  statusOnline: {
+    backgroundColor: theme.colors.status.success,
+  },
+  statusOfflineIndicator: {
+    backgroundColor: theme.colors.status.warning,
+  },
+  pendingIndicator: {
+    backgroundColor: theme.colors.status.warning,
+    borderRadius: 12,
+    minWidth: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: theme.spacing.xs,
+  },
+  pendingCount: {
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: '700',
+    color: theme.colors.neutral.white,
+  },
+  actionSection: {
     marginBottom: theme.spacing.xl,
   },
   listSection: {
-    marginTop: theme.spacing.lg,
+    flex: 1,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: theme.spacing.md,
+    paddingBottom: theme.spacing.sm,
+    borderBottomWidth: 2,
+    borderBottomColor: theme.colors.primary,
   },
   sectionTitle: {
     fontSize: theme.typography.sizes.lg,
-    fontWeight: '600',
+    fontWeight: '700',
     color: theme.colors.neutral.darker,
-    marginBottom: theme.spacing.md,
+    letterSpacing: -0.3,
+  },
+  sectionCount: {
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: '600',
+    color: theme.colors.neutral.dark,
+    backgroundColor: theme.colors.neutral.lighter,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.spacing.sm,
   },
   errorContainer: {
-    backgroundColor: theme.colors.status.warningLight,
+    flexDirection: 'row',
+    backgroundColor: theme.colors.status.dangerLight,
     borderLeftWidth: 4,
-    borderLeftColor: theme.colors.status.warning,
+    borderLeftColor: theme.colors.status.danger,
     padding: theme.spacing.md,
     borderRadius: theme.spacing.sm,
     marginBottom: theme.spacing.md,
+    alignItems: 'flex-start',
+  },
+  errorIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.status.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: theme.spacing.md,
+  },
+  errorIconText: {
+    fontSize: theme.typography.sizes.base,
+    fontWeight: '700',
+    color: theme.colors.neutral.white,
+  },
+  errorContent: {
+    flex: 1,
+  },
+  errorTitle: {
+    fontSize: theme.typography.sizes.base,
+    fontWeight: '600',
+    color: theme.colors.status.danger,
+    marginBottom: theme.spacing.xs,
   },
   errorText: {
     fontSize: theme.typography.sizes.sm,
-    color: theme.colors.status.warning,
+    color: theme.colors.neutral.darker,
     lineHeight: 20,
   },
   loadingContainer: {
-    paddingVertical: theme.spacing.xl,
+    paddingVertical: theme.spacing.xl * 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -157,17 +330,47 @@ const styles = StyleSheet.create({
     fontSize: theme.typography.sizes.base,
     color: theme.colors.neutral.dark,
     marginTop: theme.spacing.md,
+    fontWeight: '500',
   },
   emptyState: {
-    paddingVertical: theme.spacing.xl,
+    paddingVertical: theme.spacing.xl * 2,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: theme.colors.neutral.lighter,
+    borderRadius: theme.spacing.md,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: theme.colors.border,
+  },
+  emptyStateIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: theme.colors.neutral.white,
+    borderWidth: 2,
+    borderColor: theme.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: theme.spacing.md,
+  },
+  emptyStateTitle: {
+    fontSize: theme.typography.sizes.lg,
+    fontWeight: '600',
+    color: theme.colors.neutral.darker,
+    marginBottom: theme.spacing.sm,
   },
   emptyStateText: {
     fontSize: theme.typography.sizes.base,
     color: theme.colors.neutral.dark,
     textAlign: 'center',
-    lineHeight: 24,
+    lineHeight: 22,
+    marginBottom: theme.spacing.sm,
+  },
+  emptyStateHint: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.primary,
+    textAlign: 'center',
+    fontWeight: '500',
   },
   reportItem: {
     marginBottom: theme.spacing.md,

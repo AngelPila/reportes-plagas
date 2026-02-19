@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { View, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, Alert, ActivityIndicator, BackHandler } from 'react-native';
 import { DashboardScreen, CreateReportScreen, ReportDetailScreen } from '../../screens';
 import { ReportFormData, PestReport } from '../../types/reports';
 import { theme } from '../../theme/theme';
@@ -12,6 +12,12 @@ import {
   deleteReport,
   validateFirebaseConfig,
   listenToTechnicianReports,
+  setupAutoSync,
+  createReportWithOfflineSupport,
+  descargarPDFReporte,
+  checkConnection,
+  getSyncStatus,
+  syncPendingReports,
 } from '../../services';
 
 type AppScreen = 'dashboard' | 'createReport' | 'reportDetail';
@@ -19,9 +25,13 @@ type AppScreen = 'dashboard' | 'createReport' | 'reportDetail';
 interface ReportFlowState {
   currentScreen: AppScreen;
   selectedReportId?: string;
+  isEditing: boolean;
   reports: PestReport[];
   loading: boolean;
   error: string | null;
+  isOnline: boolean;
+  pendingReportsCount: number;
+  refreshing: boolean;
 }
 
 const DEFAULT_TECHNICIAN_ID = 'tech_001'; // En producción, usar ID del usuario autenticado
@@ -30,13 +40,18 @@ export const ReportsFeature: React.FC = () => {
   const [state, setState] = useState<ReportFlowState>({
     currentScreen: 'dashboard',
     selectedReportId: undefined,
+    isEditing: false,
     reports: [],
     loading: true,
     error: null,
+    isOnline: true,
+    pendingReportsCount: 0,
+    refreshing: false,
   });
 
-  // Variables para manejar listeners de Firebase
+  // Variables para manejar listeners de Firebase y sincronización offline
   const unsubscribeRef = React.useRef<(() => void) | null>(null);
+  const unsubscribeAutoSyncRef = React.useRef<(() => void) | null>(null);
 
   // Inicializar Firebase y cargar reportes
   useEffect(() => {
@@ -88,59 +103,189 @@ export const ReportsFeature: React.FC = () => {
 
     initApp();
 
+    // Configurar sincronización automática cuando vuelva la conexión
+    const unsubscribeAutoSync = setupAutoSync();
+    unsubscribeAutoSyncRef.current = unsubscribeAutoSync;
+
+    // Verificar estado de conexión inicialmente
+    checkConnection().then((isConnected) => {
+      setState((prev) => ({ ...prev, isOnline: isConnected }));
+    });
+
+    // Verificar reportes pendientes
+    getSyncStatus().then((status) => {
+      setState((prev) => ({ ...prev, pendingReportsCount: status.pendingCount }));
+    });
+
     // Cleanup: dejar de escuchar cuando se desmonta el componente
     return () => {
       if (unsubscribeRef.current) {
         unsubscribeRef.current();
       }
+      if (unsubscribeAutoSyncRef.current) {
+        unsubscribeAutoSyncRef.current();
+      }
     };
+  }, []);
+
+  /**
+   * 📱 Manejar botón "Atrás" de Android (hardware back button)
+   * 
+   * Comportamiento:
+   * - Desde createReport o reportDetail → Vuelve al dashboard
+   * - Desde dashboard → Muestra confirmación para salir de la app
+   */
+  useEffect(() => {
+    const backAction = () => {
+      // Si no está en el dashboard, volver al dashboard
+      if (state.currentScreen !== 'dashboard') {
+        setState((prev) => ({
+          ...prev,
+          currentScreen: 'dashboard',
+          selectedReportId: undefined,
+        }));
+        return true; // Previene el comportamiento por defecto (salir de la app)
+      }
+
+      // Si está en el dashboard, confirmar salida
+      Alert.alert(
+        'Salir',
+        '¿Deseas salir de la aplicación?',
+        [
+          {
+            text: 'Cancelar',
+            onPress: () => null,
+            style: 'cancel',
+          },
+          {
+            text: 'Salir',
+            onPress: () => BackHandler.exitApp(),
+          },
+        ],
+        { cancelable: false }
+      );
+      return true; // Previene salir inmediatamente
+    };
+
+    // Agregar listener del botón atrás
+    const backHandler = BackHandler.addEventListener(
+      'hardwareBackPress',
+      backAction
+    );
+
+    // Cleanup: remover listener
+    return () => backHandler.remove();
+  }, [state.currentScreen]); // Re-ejecutar cuando cambia la pantalla
+
+  /**
+   * 🔄 Maneja el pull-to-refresh en el Dashboard
+   * Sincroniza reportes pendientes y actualiza el estado
+   */
+  const handleRefresh = useCallback(async () => {
+    setState((prev) => ({ ...prev, refreshing: true }));
+
+    try {
+      // Verificar conexión
+      const isConnected = await checkConnection();
+      
+      // Sincronizar reportes pendientes si hay conexión
+      if (isConnected) {
+        await syncPendingReports();
+      }
+      
+      // Actualizar estado de conexión y contador de pendientes
+      const status = await getSyncStatus();
+      setState((prev) => ({
+        ...prev,
+        isOnline: isConnected,
+        pendingReportsCount: status.pendingCount,
+        refreshing: false,
+      }));
+    } catch (error) {
+      console.error('Error en refresh:', error);
+      setState((prev) => ({ ...prev, refreshing: false }));
+    }
   }, []);
 
   const handleCreateReport = useCallback(() => {
     setState((prev) => ({
       ...prev,
       currentScreen: 'createReport',
+      isEditing: false,
+      selectedReportId: undefined,
     }));
   }, []);
 
   const handleCancelReport = useCallback(() => {
     setState((prev) => ({
       ...prev,
-      currentScreen: 'dashboard',
+      currentScreen: prev.isEditing ? 'reportDetail' : 'dashboard',
+      isEditing: false,
     }));
   }, []);
 
-  const handleSaveReport = useCallback((formData: ReportFormData) => {
+  const handleSaveReport = useCallback(async (formData: ReportFormData, reportId?: string) => {
     setState((prev) => ({ ...prev, loading: true }));
 
-    createReport(formData, DEFAULT_TECHNICIAN_ID)
-      .then((reportId) => {
+    try {
+      if (reportId) {
+        // Modo edición: actualizar reporte existente
+        await updateReport(reportId, formData);
+        
         setState((prev) => ({
           ...prev,
           currentScreen: 'reportDetail',
-          selectedReportId: reportId,
+          isEditing: false,
           loading: false,
         }));
 
         Alert.alert(
-          'Éxito',
-          'El reporte ha sido guardado en Firebase correctamente.',
+          '✅ Actualizado',
+          'El reporte ha sido actualizado correctamente.',
           [{ text: 'OK' }]
         );
-      })
-      .catch((error) => {
+      } else {
+        // Modo creación: crear nuevo reporte
+        const { id, isOffline } = await createReportWithOfflineSupport(formData, DEFAULT_TECHNICIAN_ID);
+        
         setState((prev) => ({
           ...prev,
+          currentScreen: 'dashboard',
+          selectedReportId: undefined,
+          isEditing: false,
           loading: false,
-          error: error.message,
         }));
 
-        Alert.alert(
-          'Error',
-          `No se pudo guardar el reporte: ${error.message}`,
-          [{ text: 'OK' }]
-        );
-      });
+        if (isOffline) {
+          Alert.alert(
+            '📴 Guardado Offline',
+            'No hay conexión a internet. El reporte se ha guardado localmente y se sincronizará automáticamente cuando vuelva la conexión.',
+            [{ text: 'Entendido' }]
+          );
+          // Actualizar contador de pendientes
+          const status = await getSyncStatus();
+          setState((prev) => ({ ...prev, pendingReportsCount: status.pendingCount }));
+        } else {
+          Alert.alert(
+            '✅ Éxito',
+            'El reporte ha sido guardado en Firebase correctamente.',
+            [{ text: 'OK' }]
+          );
+        }
+      }
+    } catch (error: any) {
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error: error.message,
+      }));
+
+      Alert.alert(
+        'Error',
+        `No se pudo guardar el reporte: ${error.message}`,
+        [{ text: 'OK' }]
+      );
+    }
   }, []);
 
   const handleViewReport = useCallback((reportId: string) => {
@@ -163,6 +308,7 @@ export const ReportsFeature: React.FC = () => {
       setState((prev) => ({
         ...prev,
         currentScreen: 'createReport',
+        isEditing: true,
       }));
     }
   }, [state.selectedReportId]);
@@ -248,13 +394,22 @@ export const ReportsFeature: React.FC = () => {
     }
   }, [state.selectedReportId]);
 
-  const handleExportPDF = useCallback(() => {
-    Alert.alert(
-      'Exportar',
-      'La generación de PDF está en desarrollo. Pronto podrás descargar tus reportes en formato PDF.',
-      [{ text: 'OK' }]
-    );
-  }, []);
+  const handleExportPDF = useCallback(async () => {
+    const reportToExport = state.selectedReportId
+      ? state.reports.find((r) => r.id === state.selectedReportId)
+      : undefined;
+
+    if (!reportToExport) {
+      Alert.alert(
+        'Exportar PDF',
+        'No se encontró el reporte para exportar.',
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    await descargarPDFReporte(reportToExport);
+  }, [state.selectedReportId, state.reports]);
 
   const currentReport = state.selectedReportId
     ? state.reports.find((r) => r.id === state.selectedReportId)
@@ -280,6 +435,10 @@ export const ReportsFeature: React.FC = () => {
           reports={state.reports}
           loading={state.loading}
           error={state.error}
+          isOnline={state.isOnline}
+          pendingReportsCount={state.pendingReportsCount}
+          refreshing={state.refreshing}
+          onRefresh={handleRefresh}
           onCreateReport={handleCreateReport}
           onViewReport={handleViewReport}
         />
@@ -289,6 +448,7 @@ export const ReportsFeature: React.FC = () => {
         <CreateReportScreen
           onCancel={handleCancelReport}
           onSaveReport={handleSaveReport}
+          initialReport={state.isEditing ? currentReport : undefined}
         />
       )}
 

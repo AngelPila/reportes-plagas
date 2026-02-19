@@ -6,3 +6,6 @@ export { SectionContainer } from './SectionContainer';
 export { ReportSummaryCard } from './ReportSummaryCard';
 export { ScreenContainer } from './ScreenContainer';
 export { BotonGenerarPDF } from './BotonGenerarPDF';
+export { ProductAutocomplete } from './ProductAutocomplete';
+export { PlusIcon } from './PlusIcon';
+export { ClientAutocomplete } from './ClientAutocomplete';

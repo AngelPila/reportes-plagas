@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, BackHandler } from 'react-native';
 import {
   ScreenContainer,
   PrimaryButton,
@@ -34,10 +34,28 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
     });
   };
 
+  /**
+   * 📱 Maneja el botón "Atrás" de Android
+   * Vuelve al dashboard cuando se presiona
+   */
+  useEffect(() => {
+    const backAction = () => {
+      onBack();
+      return true;
+    };
+
+    const backHandler = BackHandler.addEventListener(
+      'hardwareBackPress',
+      backAction
+    );
+
+    return () => backHandler.remove();
+  }, [onBack]);
+
   return (
     <ScreenContainer scrollable={false}>
       <View style={styles.header}>
-        <Text style={styles.title}>Detalle del Reporte</Text>
+        <Text style={styles.title}>Información del Servicio</Text>
         <View
           style={[
             styles.statusBadge,
@@ -61,8 +79,8 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
             ]}
           >
             {report.status === 'signed'
-              ? '✓ Firmado'
-              : '⏱ Pendiente de firma'}
+              ? 'Firmado'
+              : 'Pendiente de firma'}
           </Text>
         </View>
       </View>
@@ -74,6 +92,12 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
             <Text style={styles.label}>Nombre:</Text>
             <Text style={styles.value}>{report.clientName}</Text>
           </View>
+          {report.clientCedula && (
+            <View style={styles.dataRow}>
+              <Text style={styles.label}>Cédula:</Text>
+              <Text style={styles.value}>{report.clientCedula}</Text>
+            </View>
+          )}
           <View style={styles.dataRow}>
             <Text style={styles.label}>Contacto:</Text>
             <Text style={styles.value}>{report.clientContact}</Text>
@@ -146,7 +170,7 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
             {report.clientSignature ? (
               <View>
                 <Text style={styles.signatureLabel}>
-                  ✓ Cliente (Firmado)
+                  Cliente (Firmado)
                 </Text>
               </View>
             ) : (
@@ -162,29 +186,37 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
 
       {/* ACCIONES INFERIORES */}
       <View style={styles.actions}>
-        <SecondaryButton
-          label="Atrás"
-          onPress={onBack}
-          style={styles.halfButton}
-        />
-        <SecondaryButton
-          label="Editar"
-          onPress={onEdit}
-          style={styles.halfButton}
-        />
+        <View style={styles.actionRow}>
+          <SecondaryButton
+            label="Atrás"
+            onPress={onBack}
+            style={styles.halfButton}
+          />
+          <SecondaryButton
+            label="Editar"
+            onPress={onEdit}
+            style={styles.halfButton}
+          />
+        </View>
+        
         <PrimaryButton
-          label={
-            report.status === 'signed' ? 'Exportar PDF' : 'Firmar y Guardar'
-          }
-          onPress={
-            report.status === 'signed' ? onExportPDF : onSign
-          }
+          label="Exportar PDF"
+          onPress={onExportPDF}
           style={styles.fullButton}
         />
+        
+        {report.status !== 'signed' && (
+          <PrimaryButton
+            label="Firmar y Guardar"
+            onPress={onSign}
+            style={styles.fullButton}
+          />
+        )}
+        
         <SecondaryButton
-          label="🗑️ Eliminar Reporte"
+          label="Eliminar Reporte"
           onPress={onDelete}
-          style={[styles.fullButton, styles.deleteButton]}
+          style={styles.deleteButton}
         />
       </View>
     </ScreenContainer>
@@ -274,6 +306,10 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.border,
     borderTopWidth: 1,
   },
+  actionRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+  },
   halfButton: {
     flex: 1,
   },
@@ -281,6 +317,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   deleteButton: {
-    borderColor: theme.colors.status.error,
+    width: '100%',
+    borderColor: theme.colors.status.danger,
     borderWidth: 1,
   },});

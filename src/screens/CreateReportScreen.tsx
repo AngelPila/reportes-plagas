@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,9 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Alert,
+  BackHandler,
+  TouchableOpacity,
 } from 'react-native';
 import {
   ScreenContainer,
@@ -14,43 +17,164 @@ import {
   InputField,
   SelectField,
   SectionContainer,
+  ProductAutocomplete,
+  ClientAutocomplete,
 } from '../components';
 import { theme } from '../theme/theme';
-import { ReportFormData, Product } from '../types/reports';
+import { 
+  ReportFormData, 
+  Product, 
+  ProductDocument, 
+  PestReport,
+  ClientDocument,
+} from '../types/reports';
+import { 
+  checkConnection, 
+  getOrCreateProduct,
+  findClientByCedula,
+  createClient,
+} from '../services';
 
 interface CreateReportScreenProps {
   onCancel: () => void;
-  onSaveReport: (data: ReportFormData) => void;
+  onSaveReport: (data: ReportFormData, reportId?: string) => void;
+  initialReport?: PestReport;
 }
 
 export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   onCancel,
   onSaveReport,
+  initialReport,
 }) => {
   const [formData, setFormData] = useState<ReportFormData>({
     // Datos del Cliente
-    clientName: '',
-    clientContact: '',
-    property: '',
-    propertyAddress: '',
+    clientName: initialReport?.clientName || '',
+    clientCedula: initialReport?.clientCedula || '',
+    clientContact: initialReport?.clientContact || '',
+    property: initialReport?.property || '',
+    propertyAddress: initialReport?.propertyAddress || '',
 
     // Detalles del Servicio
-    serviceDate: new Date().toISOString().split('T')[0],
-    serviceType: '',
-    technicianName: '',
+    serviceDate: initialReport?.serviceDate || new Date().toISOString().split('T')[0],
+    serviceType: initialReport?.serviceType || '',
+    technicianName: initialReport?.technicianName || '',
 
     // Productos
-    productsUsed: [],
+    productsUsed: initialReport?.productsUsed || [],
 
     // Observaciones
-    observations: '',
-    recommendations: '',
+    observations: initialReport?.observations || '',
+    recommendations: initialReport?.recommendations || '',
 
-    // Fotos
-    photos: [],
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isOnline, setIsOnline] = useState(true);
+  const [clientMode, setClientMode] = useState<'new' | 'existing'>(
+    initialReport?.clientCedula ? 'existing' : 'new'
+  );
+  
+  // Estado para el formulario de producto
+  const [productName, setProductName] = useState('');
+  const [activeIngredient, setActiveIngredient] = useState('');
+  const [dosage, setDosage] = useState('');
+  const [applicationArea, setApplicationArea] = useState('');
+
+  /**
+   * 🔍 Verifica si el formulario tiene datos ingresados
+   */
+  const hasFormData = (): boolean => {
+    return (
+      formData.clientName.trim() !== '' ||
+      formData.clientCedula.trim() !== '' ||
+      formData.clientContact.trim() !== '' ||
+      formData.property.trim() !== '' ||
+      formData.propertyAddress.trim() !== '' ||
+      formData.serviceType.trim() !== '' ||
+      formData.technicianName.trim() !== '' ||
+      formData.observations.trim() !== '' ||
+      formData.recommendations.trim() !== ''
+    );
+  };
+
+  /**
+   * 📱 Maneja el botón "Atrás" de Android
+   * Confirma antes de descartar el formulario si hay datos
+   */
+  useEffect(() => {
+    const backAction = () => {
+      if (hasFormData()) {
+        Alert.alert(
+          'Descartar cambios',
+          '¿Estás seguro de que quieres salir? Los datos no guardados se perderán.',
+          [
+            {
+              text: 'Continuar editando',
+              onPress: () => null,
+              style: 'cancel',
+            },
+            {
+              text: 'Descartar',
+              onPress: () => onCancel(),
+              style: 'destructive',
+            },
+          ]
+        );
+        return true;
+      }
+      
+      // Si no hay datos, salir directamente
+      onCancel();
+      return true;
+    };
+
+    const backHandler = BackHandler.addEventListener(
+      'hardwareBackPress',
+      backAction
+    );
+
+    return () => backHandler.remove();
+  }, [formData, onCancel]);
+
+  /**
+   * 🌐 Verifica el estado de conexión al montar
+   */
+  useEffect(() => {
+    checkConnection().then(setIsOnline);
+  }, []);
+
+  useEffect(() => {
+    if (initialReport?.clientCedula) {
+      setClientMode('existing');
+    }
+  }, [initialReport?.clientCedula]);
+
+  /**
+   * ❌ Confirma antes de cancelar si hay datos en el formulario
+   */
+  const handleCancel = () => {
+    if (hasFormData()) {
+      Alert.alert(
+        'Descartar cambios',
+        initialReport 
+          ? '¿Estás seguro de que quieres cancelar? Los cambios no se guardarán.'
+          : '¿Estás seguro de que quieres cancelar? Los datos no guardados se perderán.',
+        [
+          {
+            text: 'Continuar editando',
+            style: 'cancel',
+          },
+          {
+            text: 'Descartar',
+            onPress: onCancel,
+            style: 'destructive',
+          },
+        ]
+      );
+    } else {
+      onCancel();
+    }
+  };
 
   const handleInputChange = (
     field: keyof ReportFormData,
@@ -69,11 +193,48 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     }
   };
 
+  const applyClientToForm = (client: ClientDocument) => {
+    setFormData((prev) => ({
+      ...prev,
+      clientName: client.name,
+      clientCedula: client.cedula,
+      clientContact: client.contact,
+      property: client.property || prev.property,
+      propertyAddress: client.propertyAddress || prev.propertyAddress,
+    }));
+    setErrors((prev) => ({
+      ...prev,
+      clientName: '',
+      clientCedula: '',
+      clientContact: '',
+    }));
+  };
+
+  const handleClientModeChange = (mode: 'new' | 'existing') => {
+    setClientMode(mode);
+
+    if (mode === 'new') {
+      setFormData((prev) => ({
+        ...prev,
+        clientName: '',
+        clientCedula: '',
+        clientContact: '',
+      }));
+    }
+  };
+
+  const handleSelectExistingClient = (client: ClientDocument) => {
+    applyClientToForm(client);
+  };
+
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
     if (!formData.clientName.trim()) {
       newErrors.clientName = 'El nombre del cliente es requerido';
+    }
+    if (!formData.clientCedula.trim()) {
+      newErrors.clientCedula = 'La cédula del cliente es requerida';
     }
     if (!formData.property.trim()) {
       newErrors.property = 'La propiedad es requerida';
@@ -89,10 +250,162 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSaveReport = () => {
-    if (validateForm()) {
-      onSaveReport(formData);
+  const handleSaveReport = async () => {
+    if (!validateForm()) {
+      return;
     }
+
+    if (clientMode === 'existing') {
+      try {
+        const existing = await findClientByCedula(formData.clientCedula);
+
+        if (!existing) {
+          Alert.alert(
+            'Cliente no encontrado',
+            'No existe un cliente con esa cédula. Verifica o registra uno nuevo.',
+            [{ text: 'OK' }]
+          );
+          return;
+        }
+
+        applyClientToForm(existing);
+      } catch (error) {
+        Alert.alert(
+          'Error',
+          'No se pudo validar el cliente. Intenta de nuevo.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+    }
+
+    if (clientMode === 'new') {
+      try {
+        const existing = await findClientByCedula(formData.clientCedula);
+
+        if (existing) {
+          Alert.alert(
+            'Cliente existente',
+            'La cédula ya está registrada. Se usará el cliente existente.',
+            [{ text: 'OK' }]
+          );
+          setClientMode('existing');
+          applyClientToForm(existing);
+        } else {
+          await createClient({
+            name: formData.clientName,
+            cedula: formData.clientCedula,
+            contact: formData.clientContact,
+            property: formData.property,
+            propertyAddress: formData.propertyAddress,
+          });
+        }
+      } catch (error) {
+        Alert.alert(
+          'Error',
+          'No se pudo registrar el cliente. Intenta de nuevo.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+    }
+
+    onSaveReport(formData, initialReport?.id);
+  };
+
+  /**
+   * 📦 Maneja la selección de un producto del autocompletado
+   */
+  const handleSelectProduct = (product: ProductDocument) => {
+    setProductName(product.name);
+    setActiveIngredient(product.activeIngredient);
+    setDosage(product.dosage);
+    setApplicationArea(product.applicationArea);
+  };
+
+  /**
+   * ➕ Agrega un producto a la lista
+   */
+  const handleAddProduct = async () => {
+    // Validar campos
+    if (!productName.trim()) {
+      Alert.alert('Error', 'El nombre del producto es requerido');
+      return;
+    }
+
+    const newProduct: Product = {
+      name: productName.trim(),
+      activeIngredient: activeIngredient.trim(),
+      dosage: dosage.trim(),
+      applicationArea: applicationArea.trim(),
+    };
+
+    // Si está online, guardar o actualizar en Firebase
+    let savedToFirebase = false;
+    if (isOnline) {
+      try {
+        const productDoc = await getOrCreateProduct(newProduct);
+        savedToFirebase = true;
+        console.log('✅ Producto guardado/actualizado en Firebase:', productDoc.id);
+      } catch (error) {
+        console.error('❌ Error guardando producto en Firebase:', error);
+        Alert.alert(
+          'Advertencia',
+          'El producto se agregó al reporte pero no se pudo guardar en la base de datos. Se intentará sincronizar después.',
+          [{ text: 'OK' }]
+        );
+      }
+    }
+
+    // Agregar a la lista del reporte
+    setFormData((prev) => ({
+      ...prev,
+      productsUsed: [...prev.productsUsed, newProduct],
+    }));
+
+    // Limpiar campos
+    setProductName('');
+    setActiveIngredient('');
+    setDosage('');
+    setApplicationArea('');
+
+    // Mostrar mensaje apropiado
+    if (savedToFirebase) {
+      Alert.alert(
+        'Producto Guardado',
+        `"${newProduct.name}" se agregó al reporte y se guardó en la base de datos.`,
+        [{ text: 'OK' }]
+      );
+    } else if (!isOnline) {
+      Alert.alert(
+        'Modo Offline',
+        `"${newProduct.name}" se agregó al reporte. Se guardará en la base de datos cuando haya conexión.`,
+        [{ text: 'OK' }]
+      );
+    }
+  };
+
+  /**
+   * ❌ Elimina un producto de la lista
+   */
+  const handleRemoveProduct = (index: number) => {
+    Alert.alert(
+      'Eliminar Producto',
+      '¿Estás seguro de eliminar este producto?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => {
+            setFormData((prev) => ({
+              ...prev,
+              productsUsed: prev.productsUsed.filter((_, i) => i !== index),
+            }));
+          },
+        },
+      ]
+    );
   };
 
   const serviceTypes = [
@@ -102,16 +415,34 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     { label: 'Seguimiento', value: 'followUp' },
   ];
 
+  const clientModeOptions = [
+    { label: 'Cliente nuevo', value: 'new' },
+    { label: 'Cliente registrado', value: 'existing' },
+  ];
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
     >
       <ScreenContainer scrollable={false}>
         <View style={styles.header}>
-          <Text style={styles.title}>Nuevo Reporte</Text>
+          <View style={styles.headerTop}>
+            <SecondaryButton
+              label="← Atrás"
+              onPress={handleCancel}
+              style={styles.backButton}
+            />
+          </View>
+          <Text style={styles.title}>
+            {initialReport ? 'Editar Servicio' : 'Registro de Servicio'}
+          </Text>
           <Text style={styles.subtitle}>
-            Completa los datos del servicio
+            {initialReport 
+              ? 'Actualice la información del servicio técnico'
+              : 'Complete la información del servicio técnico'
+            }
           </Text>
         </View>
 
@@ -121,6 +452,41 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
         >
           {/* SECCIÓN 1: DATOS DEL CLIENTE */}
           <SectionContainer title="1. Datos del Cliente">
+            <SelectField
+              label="Tipo de Cliente"
+              value={clientMode}
+              options={clientModeOptions}
+              onValueChange={(value) =>
+                handleClientModeChange(value as 'new' | 'existing')
+              }
+            />
+
+            {clientMode === 'existing' && (
+              <ClientAutocomplete
+                label="Cliente registrado (Cédula)"
+                value={formData.clientCedula}
+                onChangeText={(text) =>
+                  handleInputChange('clientCedula', text)
+                }
+                onSelectClient={handleSelectExistingClient}
+                placeholder="Buscar por cédula"
+                error={errors.clientCedula}
+              />
+            )}
+
+            {clientMode === 'new' && (
+              <InputField
+                label="Cédula"
+                value={formData.clientCedula}
+                onChangeText={(text) =>
+                  handleInputChange('clientCedula', text)
+                }
+                placeholder="Ej. 0102030405"
+                keyboardType="number-pad"
+                error={errors.clientCedula}
+              />
+            )}
+
             <InputField
               label="Nombre del Cliente"
               value={formData.clientName}
@@ -129,6 +495,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
               }
               placeholder="Ej. Restaurante El Sabor"
               error={errors.clientName}
+              disabled={clientMode === 'existing'}
             />
 
             <InputField
@@ -139,6 +506,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
               }
               placeholder="Ej. +34 912 345 678"
               keyboardType="phone-pad"
+              disabled={clientMode === 'existing'}
             />
 
             <InputField
@@ -190,16 +558,83 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
               onChangeText={(text) =>
                 handleInputChange('technicianName', text)
               }
-              placeholder="Ej. Carlos López"
+              placeholder="Ej. Angel Pilataxi"
               error={errors.technicianName}
             />
           </SectionContainer>
 
           {/* SECCIÓN 3: PRODUCTOS UTILIZADOS */}
           <SectionContainer title="3. Productos Utilizados">
-            <Text style={styles.infoText}>
-              Los productos se pueden agregar en la siguiente sección.
-            </Text>
+            <ProductAutocomplete
+              label="Nombre del Producto"
+              value={productName}
+              onChangeText={setProductName}
+              onSelectProduct={handleSelectProduct}
+              placeholder="Buscar o ingresar producto..."
+            />
+
+            <InputField
+              label="Ingrediente Activo"
+              value={activeIngredient}
+              onChangeText={setActiveIngredient}
+              placeholder="Ej. Cipermetrina 25%"
+            />
+
+            <InputField
+              label="Dosis"
+              value={dosage}
+              onChangeText={setDosage}
+              placeholder="Ej. 10ml por litro"
+            />
+
+            <InputField
+              label="Área de Aplicación"
+              value={applicationArea}
+              onChangeText={setApplicationArea}
+              placeholder="Ej. Cocina, Baños, Perimetro"
+            />
+
+            <PrimaryButton
+              label="Agregar Producto"
+              onPress={handleAddProduct}
+              size="md"
+            />
+
+            {/* Lista de productos agregados */}
+            {formData.productsUsed.length > 0 && (
+              <View style={styles.productsList}>
+                <Text style={styles.productsListTitle}>
+                  Productos Agregados ({formData.productsUsed.length}):
+                </Text>
+                {formData.productsUsed.map((product, index) => (
+                  <View key={index} style={styles.productItem}>
+                    <View style={styles.productInfo}>
+                      <Text style={styles.productName}>{product.name}</Text>
+                      <Text style={styles.productDetails}>
+                        {product.activeIngredient} - {product.dosage}
+                      </Text>
+                      {product.applicationArea && (
+                        <Text style={styles.productArea}>
+                          Área: {product.applicationArea}
+                        </Text>
+                      )}
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => handleRemoveProduct(index)}
+                      style={styles.removeButton}
+                    >
+                      <Text style={styles.removeButtonText}>×</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {!isOnline && (
+              <Text style={styles.offlineNote}>
+                Modo offline: Los productos se verificarán al sincronizar
+              </Text>
+            )}
           </SectionContainer>
 
           {/* SECCIÓN 4: OBSERVACIONES */}
@@ -227,13 +662,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
             />
           </SectionContainer>
 
-          {/* SECCIÓN 5: EVIDENCIA FOTOGRÁFICA */}
-          <SectionContainer title="5. Evidencia Fotográfica">
-            <Text style={styles.infoText}>
-              Las fotografías se pueden agregar en la siguiente sección.
-            </Text>
-          </SectionContainer>
-
+          
           {/* ESPACIO PARA BOTONES INFERIORES */}
           <View style={styles.spacer} />
         </ScrollView>
@@ -242,11 +671,11 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
         <View style={styles.bottomActions}>
           <SecondaryButton
             label="Cancelar"
-            onPress={onCancel}
+            onPress={handleCancel}
             style={styles.buttonSpacing}
           />
           <PrimaryButton
-            label="Guardar Reporte"
+            label={initialReport ? "Actualizar Reporte" : "Guardar Reporte"}
             onPress={handleSaveReport}
           />
         </View>
@@ -261,6 +690,13 @@ const styles = StyleSheet.create({
   },
   header: {
     marginBottom: theme.spacing.lg,
+  },
+  headerTop: {
+    marginBottom: theme.spacing.md,
+  },
+  backButton: {
+    width: 100,
+    alignSelf: 'flex-start',
   },
   title: {
     fontSize: theme.typography.sizes['2xl'],
@@ -294,5 +730,61 @@ const styles = StyleSheet.create({
   },
   buttonSpacing: {
     flex: 1,
+  },
+  productsList: {
+    marginTop: theme.spacing.md,
+    backgroundColor: theme.colors.neutral.lighter,
+    borderRadius: theme.spacing.sm,
+    padding: theme.spacing.md,
+  },
+  productsListTitle: {
+    fontSize: theme.typography.sizes.base,
+    fontWeight: '600',
+    color: theme.colors.neutral.darker,
+    marginBottom: theme.spacing.sm,
+  },
+  productItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    backgroundColor: theme.colors.neutral.white,
+    padding: theme.spacing.md,
+    borderRadius: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  productInfo: {
+    flex: 1,
+  },
+  productName: {
+    fontSize: theme.typography.sizes.base,
+    fontWeight: '600',
+    color: theme.colors.neutral.darker,
+    marginBottom: theme.spacing.xs,
+  },
+  productDetails: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.neutral.dark,
+    marginBottom: theme.spacing.xs,
+  },
+  productArea: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.neutral.dark,
+    fontStyle: 'italic',
+  },
+  removeButton: {
+    padding: theme.spacing.xs,
+    marginLeft: theme.spacing.sm,
+  },
+  removeButtonText: {
+    fontSize: 20,
+  },
+  offlineNote: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.status.warning,
+    fontStyle: 'italic',
+    marginTop: theme.spacing.md,
+    textAlign: 'center',
   },
 });

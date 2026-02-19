@@ -5,6 +5,7 @@
 export interface PestReport {
   id: string;
   clientName: string;
+  clientCedula?: string;
   clientContact: string;
   property: string;
   propertyAddress: string;
@@ -41,9 +42,25 @@ export interface Product {
   applicationArea: string;
 }
 
+/**
+ * Producto en Firebase con metadata
+ */
+export interface ProductDocument {
+  id: string;
+  name: string;
+  activeIngredient: string;
+  dosage: string;
+  applicationArea: string;
+  // Metadata
+  usageCount: number; // Cuántas veces se ha usado
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ReportFormData {
   // Sección 1: Datos del Cliente
   clientName: string;
+  clientCedula: string;
   clientContact: string;
   property: string;
   propertyAddress: string;
@@ -61,5 +78,18 @@ export interface ReportFormData {
   recommendations: string;
   
   // Sección 5: Fotografías
-  photos: string[];
+}
+
+export interface Client {
+  name: string;
+  cedula: string;
+  contact: string;
+  property?: string;
+  propertyAddress?: string;
+}
+
+export interface ClientDocument extends Client {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
 }

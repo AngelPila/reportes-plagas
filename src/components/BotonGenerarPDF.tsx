@@ -82,7 +82,7 @@ export const BotonGenerarPDF: React.FC<BotonGenerarPDFProps> = ({
         </View>
       ) : (
         <Text style={styles.textoBoton}>
-          {tipo === 'previsualizar' ? '👁️ Ver PDF' : '📄 Descargar PDF'}
+          {tipo === 'previsualizar' ? 'Ver PDF' : 'Descargar PDF'}
         </Text>
       )}
     </TouchableOpacity>

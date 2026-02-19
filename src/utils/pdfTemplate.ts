@@ -217,6 +217,11 @@ export const generarPlantillaHTML = (report: PestReport): string => {
         </div>
 
         <div class="field">
+          <span class="field-label">Cédula:</span>
+          <span class="field-value">${report.clientCedula || 'No especificada'}</span>
+        </div>
+
+        <div class="field">
           <span class="field-label">Contacto:</span>
           <span class="field-value">${report.clientContact || 'No especificado'}</span>
         </div>

@@ -1,121 +1,57 @@
-import { generatePDF } from 'react-native-html-to-pdf';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 import { PestReport } from '../types/reports';
 import { generarPlantillaHTML } from '../utils/pdfTemplate';
-import { Platform, PermissionsAndroid, Alert } from 'react-native';
-import Share from 'react-native-share';
+import { Alert } from 'react-native';
 
 /**
  * 📱 SERVICIO DE PDF: Genera y guarda PDFs en el dispositivo
- */
-
-/**
- * 🔐 FUNCIÓN: Solicitar permisos de almacenamiento (solo Android)
  * 
- * En Android necesitamos pedir permiso para guardar archivos
- * iOS no necesita esto
+ * ✅ Compatible con Expo Go
+ * Usa expo-print para generar PDFs desde HTML
+ * Usa expo-sharing para compartir archivos
  */
-const solicitarPermisosAlmacenamiento = async (): Promise<boolean> => {
-  // Si es iOS, no necesita permisos
-  if (Platform.OS === 'ios') {
-    return true;
-  }
-
-  // Para Android 13+ no necesitamos este permiso
-  if (typeof Platform.Version === 'number' && Platform.Version >= 33) {
-    return true;
-  }
-
-  try {
-    // Verificar si ya tiene permiso
-    const permisoOtorgado = await PermissionsAndroid.check(
-      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE
-    );
-
-    if (permisoOtorgado) {
-      return true;
-    }
-
-    // Pedir permiso al usuario
-    const resultado = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-      {
-        title: 'Permiso para guardar PDF',
-        message: 'Necesitamos acceso para guardar el reporte en PDF',
-        buttonNeutral: 'Preguntar después',
-        buttonNegative: 'Cancelar',
-        buttonPositive: 'Aceptar',
-      }
-    );
-
-    return resultado === PermissionsAndroid.RESULTS.GRANTED;
-
-  } catch (error) {
-    console.error('Error al solicitar permisos:', error);
-    return false;
-  }
-};
 
 /**
  * 📄 FUNCIÓN PRINCIPAL: Generar PDF del reporte
  * 
  * @param report - El reporte a convertir en PDF
- * @returns Ruta donde se guardó el PDF
+ * @returns URI donde se guardó el PDF
  * 
  * ¿Qué hace paso a paso?
- * 1. Verifica permisos
- * 2. Genera el HTML
- * 3. Convierte HTML a PDF
- * 4. Guarda el archivo
- * 5. Devuelve la ruta
+ * 1. Genera el HTML con la plantilla
+ * 2. Convierte HTML a PDF usando expo-print
+ * 3. Devuelve la URI del archivo generado
+ * 
+ * ✅ Compatible con Expo Go
+ * 
+ * Nota: El PDF se guarda en el directorio de caché del sistema.
+ * Esto es suficiente para compartir y visualizar el archivo.
  */
 export const generarPDFReporte = async (
   report: PestReport
 ): Promise<{ filePath: string; success: boolean; error?: string }> => {
   try {
-    // 1️⃣ VERIFICAR PERMISOS
-    const tienePermisos = await solicitarPermisosAlmacenamiento();
-    
-    if (!tienePermisos) {
-      return {
-        filePath: '',
-        success: false,
-        error: 'Permisos de almacenamiento denegados',
-      };
-    }
-
-    // 2️⃣ GENERAR EL HTML
+    // 1️⃣ GENERAR EL HTML
+    console.log('🔄 Generando HTML del reporte...');
     const htmlContent = generarPlantillaHTML(report);
 
-    // 3️⃣ CONFIGURAR OPCIONES DEL PDF
-    const opciones = {
-      html: htmlContent,                        // El HTML generado
-      fileName: `reporte-${report.id}`,        // Nombre del archivo
-      directory: 'Documents',                   // Carpeta donde guardar
-      base64: false,                            // No necesitamos base64
-      
-      // Configuración de página
-      width: 595,    // Ancho A4 en puntos (210mm)
-      height: 842,   // Alto A4 en puntos (297mm)
-      
-      // Márgenes
-      padding: 40,
+    // 2️⃣ GENERAR EL PDF CON EXPO-PRINT
+    // expo-print genera el PDF y devuelve la URI
+    console.log('🔄 Convirtiendo HTML a PDF...');
+    const { uri } = await Print.printToFileAsync({
+      html: htmlContent,
+      base64: false,
+    });
+
+    console.log('✅ PDF generado exitosamente en:', uri);
+    
+    // Devolvemos directamente la URI generada por expo-print
+    // No necesitamos copiar el archivo, persiste lo suficiente para compartir
+    return {
+      filePath: uri,
+      success: true,
     };
-
-    // 4️⃣ GENERAR EL PDF
-    console.log('🔄 Generando PDF...');
-    const resultado = await generatePDF(opciones);
-
-    // 5️⃣ VERIFICAR RESULTADO
-    if (resultado && resultado.filePath) {
-      console.log('✅ PDF generado en:', resultado.filePath);
-      
-      return {
-        filePath: resultado.filePath,
-        success: true,
-      };
-    } else {
-      throw new Error('No se pudo generar el PDF');
-    }
 
   } catch (error) {
     console.error('❌ Error al generar PDF:', error);
@@ -123,7 +59,7 @@ export const generarPDFReporte = async (
     return {
       filePath: '',
       success: false,
-      error: error instanceof Error ? error.message : 'Error desconocido',
+      error: error instanceof Error ? error.message : 'Error desconocido al generar PDF',
     };
   }
 };
@@ -192,30 +128,36 @@ export const descargarPDFReporte = async (
  * 📤 FUNCIÓN: Compartir PDF
  * 
  * Abre el menú de compartir del sistema operativo
+ * 
+ * ✅ Compatible con Expo Go
  */
 export const compartirPDF = async (filePath: string): Promise<void> => {
   try {
-    const shareOptions = {
-      title: 'Compartir Reporte de Plagas',
-      message: 'Reporte de Control de Plagas',
-      url: Platform.OS === 'ios' ? filePath : `file://${filePath}`,
-      type: 'application/pdf',
-      failOnCancel: false,
-    };
-
-    await Share.open(shareOptions);
-    console.log('✅ PDF compartido exitosamente');
-
-  } catch (error: any) {
-    // Si el usuario cancela, no mostramos error
-    if (error.message && error.message.includes('User did not share')) {
-      console.log('Usuario canceló compartir');
+    // Verificar si compartir está disponible en el dispositivo
+    const isAvailable = await Sharing.isAvailableAsync();
+    
+    if (!isAvailable) {
+      Alert.alert(
+        'No disponible',
+        'La función de compartir no está disponible en este dispositivo',
+        [{ text: 'OK' }]
+      );
       return;
     }
 
-    console.error('❌ Error al compartir:', error);
+    // Abrir el menú de compartir
+    await Sharing.shareAsync(filePath, {
+      mimeType: 'application/pdf',
+      dialogTitle: 'Compartir Reporte de Plagas',
+      UTI: 'com.adobe.pdf', // Para iOS
+    });
+    
+    console.log('✅ PDF compartido exitosamente');
+
+  } catch (error) {
+    console.error('❌ Error al compartir PDF:', error);
     Alert.alert(
-      'Error',
+      'Error al compartir',
       'No se pudo compartir el PDF. Intenta de nuevo.',
       [{ text: 'OK' }]
     );
