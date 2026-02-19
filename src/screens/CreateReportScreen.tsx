@@ -18,7 +18,6 @@ import {
   SelectField,
   SectionContainer,
   ProductAutocomplete,
-  ClientAutocomplete,
 } from '../components';
 import { theme } from '../theme/theme';
 import { 
@@ -31,6 +30,7 @@ import {
 import { 
   checkConnection, 
   getOrCreateProduct,
+  getAllClients,
   findClientByCedula,
   createClient,
 } from '../services';
@@ -73,6 +73,9 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   const [clientMode, setClientMode] = useState<'new' | 'existing'>(
     initialReport?.clientCedula ? 'existing' : 'new'
   );
+  const [clients, setClients] = useState<ClientDocument[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [selectedClientId, setSelectedClientId] = useState<string>('');
   
   // Estado para el formulario de producto
   const [productName, setProductName] = useState('');
@@ -144,9 +147,28 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    if (initialReport?.clientCedula) {
-      setClientMode('existing');
-    }
+    const loadClients = async () => {
+      setClientsLoading(true);
+      try {
+        const data = await getAllClients();
+        setClients(data);
+
+        if (initialReport?.clientCedula) {
+          const existing = data.find(
+            (client) => client.cedula === initialReport.clientCedula
+          );
+          if (existing) {
+            setSelectedClientId(existing.id);
+          }
+        }
+      } catch (error) {
+        console.error('Error cargando clientes:', error);
+      } finally {
+        setClientsLoading(false);
+      }
+    };
+
+    loadClients();
   }, [initialReport?.clientCedula]);
 
   /**
@@ -212,6 +234,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
 
   const handleClientModeChange = (mode: 'new' | 'existing') => {
     setClientMode(mode);
+    setSelectedClientId('');
 
     if (mode === 'new') {
       setFormData((prev) => ({
@@ -223,8 +246,12 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     }
   };
 
-  const handleSelectExistingClient = (client: ClientDocument) => {
-    applyClientToForm(client);
+  const handleSelectExistingClient = (clientId: string) => {
+    setSelectedClientId(clientId);
+    const selected = clients.find((client) => client.id === clientId);
+    if (selected) {
+      applyClientToForm(selected);
+    }
   };
 
   const validateForm = (): boolean => {
@@ -255,30 +282,6 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
       return;
     }
 
-    if (clientMode === 'existing') {
-      try {
-        const existing = await findClientByCedula(formData.clientCedula);
-
-        if (!existing) {
-          Alert.alert(
-            'Cliente no encontrado',
-            'No existe un cliente con esa cédula. Verifica o registra uno nuevo.',
-            [{ text: 'OK' }]
-          );
-          return;
-        }
-
-        applyClientToForm(existing);
-      } catch (error) {
-        Alert.alert(
-          'Error',
-          'No se pudo validar el cliente. Intenta de nuevo.',
-          [{ text: 'OK' }]
-        );
-        return;
-      }
-    }
-
     if (clientMode === 'new') {
       try {
         const existing = await findClientByCedula(formData.clientCedula);
@@ -290,6 +293,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
             [{ text: 'OK' }]
           );
           setClientMode('existing');
+          setSelectedClientId(existing.id);
           applyClientToForm(existing);
         } else {
           await createClient({
@@ -420,6 +424,11 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     { label: 'Cliente registrado', value: 'existing' },
   ];
 
+  const clientOptions = clients.map((client) => ({
+    label: `${client.cedula} - ${client.name}`,
+    value: client.id,
+  }));
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -462,14 +471,13 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
             />
 
             {clientMode === 'existing' && (
-              <ClientAutocomplete
+              <SelectField
                 label="Cliente registrado (Cédula)"
-                value={formData.clientCedula}
-                onChangeText={(text) =>
-                  handleInputChange('clientCedula', text)
-                }
-                onSelectClient={handleSelectExistingClient}
-                placeholder="Buscar por cédula"
+                value={selectedClientId}
+                options={clientOptions}
+                onValueChange={handleSelectExistingClient}
+                placeholder={clientsLoading ? 'Cargando clientes...' : 'Seleccionar cliente'}
+                disabled={clientsLoading || clientOptions.length === 0}
                 error={errors.clientCedula}
               />
             )}

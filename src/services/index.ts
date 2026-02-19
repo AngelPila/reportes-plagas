@@ -46,7 +46,6 @@ export {
 export {
   getAllClients,
   findClientByCedula,
-  searchClientsByCedula,
   createClient,
   clearClientsCache,
 } from './clientsService';

@@ -52,43 +52,6 @@ export const getAllClients = async (): Promise<ClientDocument[]> => {
   }
 };
 
-export const searchClientsByCedula = async (
-  searchTerm: string
-): Promise<ClientDocument[]> => {
-  if (!searchTerm || searchTerm.trim().length < 2) {
-    return [];
-  }
-
-  try {
-    const db = getDb();
-    const clientsCollection = collection(db, 'clients');
-    const searchValue = searchTerm.trim();
-
-    const q = query(
-      clientsCollection,
-      where('cedula', '>=', searchValue),
-      where('cedula', '<=', searchValue + '\uf8ff'),
-      orderBy('cedula'),
-      limit(10)
-    );
-
-    const querySnapshot = await getDocs(q);
-    const clients: ClientDocument[] = [];
-
-    querySnapshot.forEach((doc) => {
-      clients.push({
-        id: doc.id,
-        ...doc.data(),
-      } as ClientDocument);
-    });
-
-    return clients;
-  } catch (error) {
-    console.error('❌ Error buscando clientes:', error);
-    return await searchClientsInCacheByCedula(searchTerm);
-  }
-};
-
 export const findClientByCedula = async (
   cedula: string
 ): Promise<ClientDocument | null> => {
@@ -192,22 +155,6 @@ const findClientInCache = async (
   } catch (error) {
     console.error('Error buscando cliente en cache:', error);
     return null;
-  }
-};
-
-const searchClientsInCacheByCedula = async (
-  searchTerm: string
-): Promise<ClientDocument[]> => {
-  try {
-    const cachedClients = await getClientsFromCache();
-    const searchValue = searchTerm.trim();
-
-    return cachedClients
-      .filter((c) => c.cedula.startsWith(searchValue))
-      .slice(0, 10);
-  } catch (error) {
-    console.error('Error buscando clientes en cache:', error);
-    return [];
   }
 };
 
