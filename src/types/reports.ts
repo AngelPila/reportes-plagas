@@ -4,6 +4,8 @@
 
 export interface PestReport {
   id: string;
+  /** Número correlativo legible, ej. CP-2026-0001. Se asigna al subir el reporte. */
+  reportNumber?: string;
   clientName: string;
   clientCedula?: string;
   clientContact: string;
@@ -42,6 +44,12 @@ export interface Product {
   activeIngredient: string;
   dosage: string;
   applicationArea: string;
+  /** Registro sanitario / registro del producto (Agrocalidad, ARCSA) */
+  sanitaryRegistration?: string;
+  /** Lote del producto usado en este servicio */
+  batch?: string;
+  /** Cantidad aplicada en este servicio, ej. "500 ml" */
+  quantityApplied?: string;
 }
 
 /**
@@ -53,6 +61,7 @@ export interface ProductDocument {
   activeIngredient: string;
   dosage: string;
   applicationArea: string;
+  sanitaryRegistration?: string;
   // Metadata
   usageCount: number; // Cuántas veces se ha usado
   createdAt: string;
@@ -79,7 +88,26 @@ export interface ReportFormData {
   observations: string;
   recommendations: string;
   
-  // Sección 5: Fotografías
+  // Sección 5: Fotografías (data URLs JPEG comprimidas, máximo 4)
+  photos: string[];
+}
+
+/**
+ * Datos de la empresa que aparecen en el PDF (settings/company)
+ */
+export interface CompanyInfo {
+  name: string;
+  ruc: string;
+  address: string;
+  phone: string;
+  email: string;
+  /** Permiso de funcionamiento u otro registro que deba ir en el reporte */
+  license: string;
+  /** Logo como data URL (PNG/JPEG pequeño) */
+  logo: string;
+  /** Prefijo del número de reporte, ej. "CP" */
+  reportPrefix: string;
+  updatedAt?: string;
 }
 
 export interface Client {

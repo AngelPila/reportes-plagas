@@ -11,6 +11,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { ReportFormData } from '../types/reports';
 import { createReport } from './firebase';
+import { getCachedCompany } from './companyService';
 
 const PENDING_REPORTS_KEY = '@reportes_plagas:pending_reports';
 const SYNC_STATUS_KEY = '@reportes_plagas:sync_status';
@@ -80,16 +81,50 @@ const updateSyncStatus = async (status: Partial<SyncStatus>): Promise<void> => {
   }
 };
 
+// Cada reporte pendiente se guarda en su propia entrada (las fotos pesan
+// y Android limita ~2 MB por entrada). El índice solo lleva los metadatos.
+const PENDING_INDEX_KEY = '@reportes_plagas:pending_index';
+const pendingDataKey = (id: string) => `@reportes_plagas:pending:${id}`;
+
+type PendingMeta = Omit<PendingReport, 'data'>;
+
+const readIndex = async (): Promise<PendingMeta[]> => {
+  const json = await AsyncStorage.getItem(PENDING_INDEX_KEY);
+  return json ? JSON.parse(json) : [];
+};
+
+const writeIndex = async (index: PendingMeta[]): Promise<void> => {
+  await AsyncStorage.setItem(PENDING_INDEX_KEY, JSON.stringify(index));
+  await updateSyncStatus({ pendingCount: index.length });
+};
+
+/** Pasa la cola del formato anterior (todo en una entrada) al nuevo */
+const migrateLegacyQueue = async (): Promise<void> => {
+  const legacy = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
+  if (!legacy) return;
+  const reports: PendingReport[] = JSON.parse(legacy);
+  const index = await readIndex();
+  for (const r of reports) {
+    await AsyncStorage.setItem(pendingDataKey(r.id), JSON.stringify(r.data));
+    index.push({ id: r.id, technicianId: r.technicianId, timestamp: r.timestamp, retryCount: 0 });
+  }
+  await writeIndex(index);
+  await AsyncStorage.removeItem(PENDING_REPORTS_KEY);
+};
+
 /**
  * Obtiene todos los reportes pendientes
  */
 export const getPendingReports = async (): Promise<PendingReport[]> => {
   try {
-    const reportsJson = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
-    if (reportsJson) {
-      return JSON.parse(reportsJson);
+    await migrateLegacyQueue();
+    const index = await readIndex();
+    const reports: PendingReport[] = [];
+    for (const meta of index) {
+      const json = await AsyncStorage.getItem(pendingDataKey(meta.id));
+      if (json) reports.push({ ...meta, data: JSON.parse(json) });
     }
-    return [];
+    return reports;
   } catch (error) {
     console.error('Error obteniendo reportes pendientes:', error);
     return [];
@@ -101,31 +136,19 @@ export const getPendingReports = async (): Promise<PendingReport[]> => {
  */
 export const savePendingReport = async (
   reportData: ReportFormData,
-  technicianId: string = 'anonymous'
+  technicianId: string
 ): Promise<string> => {
   try {
-    const pendingReports = await getPendingReports();
-    
-    const newReport: PendingReport = {
-      id: `offline_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      data: reportData,
-      technicianId,
-      timestamp: Date.now(),
-      retryCount: 0,
-    };
-
-    pendingReports.push(newReport);
-    await AsyncStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify(pendingReports));
-    
-    await updateSyncStatus({
-      pendingCount: pendingReports.length,
-    });
-
-    console.log('✅ Reporte guardado offline:', newReport.id);
-    return newReport.id;
+    await migrateLegacyQueue();
+    const id = `offline_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    await AsyncStorage.setItem(pendingDataKey(id), JSON.stringify(reportData));
+    const index = await readIndex();
+    index.push({ id, technicianId, timestamp: Date.now(), retryCount: 0 });
+    await writeIndex(index);
+    return id;
   } catch (error) {
     console.error('❌ Error guardando reporte offline:', error);
-    throw new Error('No se pudo guardar el reporte offline');
+    throw new Error('No se pudo guardar el reporte en el teléfono');
   }
 };
 
@@ -133,33 +156,20 @@ export const savePendingReport = async (
  * Elimina un reporte pendiente de la cola
  */
 const removePendingReport = async (reportId: string): Promise<void> => {
-  try {
-    const pendingReports = await getPendingReports();
-    const filteredReports = pendingReports.filter(r => r.id !== reportId);
-    await AsyncStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify(filteredReports));
-    
-    await updateSyncStatus({
-      pendingCount: filteredReports.length,
-    });
-  } catch (error) {
-    console.error('Error eliminando reporte pendiente:', error);
-  }
+  const index = await readIndex();
+  await writeIndex(index.filter((r) => r.id !== reportId));
+  await AsyncStorage.removeItem(pendingDataKey(reportId));
 };
 
 /**
  * Incrementa el contador de reintentos de un reporte
  */
 const incrementRetryCount = async (reportId: string): Promise<void> => {
-  try {
-    const pendingReports = await getPendingReports();
-    const reportIndex = pendingReports.findIndex(r => r.id === reportId);
-    
-    if (reportIndex !== -1) {
-      pendingReports[reportIndex].retryCount += 1;
-      await AsyncStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify(pendingReports));
-    }
-  } catch (error) {
-    console.error('Error incrementando contador de reintentos:', error);
+  const index = await readIndex();
+  const item = index.find((r) => r.id === reportId);
+  if (item) {
+    item.retryCount += 1;
+    await writeIndex(index);
   }
 };
 
@@ -167,16 +177,9 @@ const incrementRetryCount = async (reportId: string): Promise<void> => {
  * Intenta sincronizar un reporte pendiente
  */
 const syncSingleReport = async (report: PendingReport): Promise<boolean> => {
-  const MAX_RETRIES = 3;
-  
   try {
-    if (report.retryCount >= MAX_RETRIES) {
-      console.warn(`⚠️ Reporte ${report.id} ha alcanzado el máximo de reintentos`);
-      return false;
-    }
-
-    const firebaseId = await createReport(report.data, report.technicianId);
-    console.log(`✅ Reporte sincronizado: ${report.id} → Firebase ID: ${firebaseId}`);
+    const { reportPrefix } = await getCachedCompany();
+    await createReport(report.data, report.technicianId, reportPrefix);
     await removePendingReport(report.id);
     return true;
   } catch (error) {
@@ -186,10 +189,26 @@ const syncSingleReport = async (report: PendingReport): Promise<boolean> => {
   }
 };
 
+let syncInProgress: Promise<{ synced: number; failed: number; total: number }> | null = null;
+
 /**
- * Sincroniza todos los reportes pendientes
+ * Sincroniza todos los reportes pendientes. Si ya hay una sincronización
+ * en curso, espera esa misma (evita subir un reporte dos veces).
  */
-export const syncPendingReports = async (): Promise<{
+export const syncPendingReports = (): Promise<{
+  synced: number;
+  failed: number;
+  total: number;
+}> => {
+  if (!syncInProgress) {
+    syncInProgress = doSync().finally(() => {
+      syncInProgress = null;
+    });
+  }
+  return syncInProgress;
+};
+
+const doSync = async (): Promise<{
   synced: number;
   failed: number;
   total: number;
@@ -280,15 +299,9 @@ export const setupAutoSync = (): (() => void) => {
  * Limpia todos los reportes pendientes (usar con precaución)
  */
 export const clearPendingReports = async (): Promise<void> => {
-  try {
-    await AsyncStorage.removeItem(PENDING_REPORTS_KEY);
-    await updateSyncStatus({
-      pendingCount: 0,
-    });
-    console.log('✅ Reportes pendientes eliminados');
-  } catch (error) {
-    console.error('Error limpiando reportes pendientes:', error);
-  }
+  const index = await readIndex();
+  await AsyncStorage.multiRemove(index.map((r) => pendingDataKey(r.id)));
+  await writeIndex([]);
 };
 
 /**
@@ -296,13 +309,14 @@ export const clearPendingReports = async (): Promise<void> => {
  */
 export const createReportWithOfflineSupport = async (
   reportData: ReportFormData,
-  technicianId: string = 'anonymous'
+  technicianId: string
 ): Promise<{ id: string; isOffline: boolean }> => {
   const isConnected = await checkConnection();
 
   if (isConnected) {
     try {
-      const id = await createReport(reportData, technicianId);
+      const { reportPrefix } = await getCachedCompany();
+      const id = await createReport(reportData, technicianId, reportPrefix);
       return { id, isOffline: false };
     } catch (error) {
       console.warn('Error creando reporte online, guardando offline:', error);

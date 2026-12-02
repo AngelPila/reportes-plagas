@@ -58,7 +58,8 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
   return (
     <ScreenContainer scrollable={false}>
       <View style={styles.header}>
-        <Text style={styles.title}>Información del Servicio</Text>
+        <Text style={styles.title}>{report.reportNumber || 'Reporte sin número'}</Text>
+        <Text style={styles.subtitleText}>{report.clientName}</Text>
         <View
           style={[
             styles.statusBadge,
@@ -160,8 +161,28 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
                 <Text style={styles.productDetail}>
                   Área: {product.applicationArea}
                 </Text>
+                {product.quantityApplied ? (
+                  <Text style={styles.productDetail}>Cantidad: {product.quantityApplied}</Text>
+                ) : null}
+                {product.sanitaryRegistration ? (
+                  <Text style={styles.productDetail}>Registro: {product.sanitaryRegistration}</Text>
+                ) : null}
+                {product.batch ? (
+                  <Text style={styles.productDetail}>Lote: {product.batch}</Text>
+                ) : null}
               </View>
             ))}
+          </SectionContainer>
+        )}
+
+        {/* FOTOS */}
+        {report.photos && report.photos.length > 0 && (
+          <SectionContainer title="Fotos">
+            <View style={styles.photoGrid}>
+              {report.photos.map((uri, i) => (
+                <Image key={i} source={{ uri }} style={styles.photo} resizeMode="cover" />
+              ))}
+            </View>
           </SectionContainer>
         )}
 
@@ -237,6 +258,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.primary,
     marginBottom: theme.spacing.md,
+  },
+  subtitleText: {
+    fontSize: theme.typography.sizes.base,
+    color: theme.colors.neutral.dark,
+    marginTop: -theme.spacing.sm,
+    marginBottom: theme.spacing.md,
+  },
+  photoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
+  },
+  photo: {
+    width: '48%',
+    aspectRatio: 4 / 3,
+    borderRadius: theme.borderRadius.base,
+    backgroundColor: theme.colors.neutral.lighter,
   },
   statusBadge: {
     paddingHorizontal: theme.spacing.md,

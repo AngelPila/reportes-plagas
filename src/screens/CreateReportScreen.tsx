@@ -18,8 +18,10 @@ import {
   SelectField,
   SectionContainer,
   ProductAutocomplete,
+  PhotoPicker,
 } from '../components';
 import { theme } from '../theme/theme';
+import { approxSize, MAX_REPORT_BYTES } from '../utils/photos';
 import { 
   ReportFormData, 
   Product, 
@@ -68,6 +70,8 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     observations: initialReport?.observations || '',
     recommendations: initialReport?.recommendations || '',
 
+    // Fotos
+    photos: initialReport?.photos || [],
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -84,6 +88,9 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   const [activeIngredient, setActiveIngredient] = useState('');
   const [dosage, setDosage] = useState('');
   const [applicationArea, setApplicationArea] = useState('');
+  const [sanitaryRegistration, setSanitaryRegistration] = useState('');
+  const [batch, setBatch] = useState('');
+  const [quantityApplied, setQuantityApplied] = useState('');
 
   /**
    * 🔍 Verifica si el formulario tiene datos ingresados
@@ -98,7 +105,8 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
       formData.serviceType.trim() !== '' ||
       formData.technicianName.trim() !== '' ||
       formData.observations.trim() !== '' ||
-      formData.recommendations.trim() !== ''
+      formData.recommendations.trim() !== '' ||
+      formData.photos.length > 0
     );
   };
 
@@ -284,7 +292,18 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
       return;
     }
 
-    if (clientMode === 'new') {
+    if (approxSize(formData) > MAX_REPORT_BYTES) {
+      Alert.alert(
+        'Reporte muy pesado',
+        'Las fotos ocupan demasiado espacio. Quita una foto e intenta de nuevo.'
+      );
+      return;
+    }
+
+    // Sin internet Firestore no responde (se queda esperando): el reporte se
+    // guarda igual con los datos del cliente, solo no se agrega al catálogo.
+    const online = await checkConnection();
+    if (clientMode === 'new' && online) {
       try {
         const existing = await findClientByCedula(formData.clientCedula);
 
@@ -327,6 +346,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     setActiveIngredient(product.activeIngredient);
     setDosage(product.dosage);
     setApplicationArea(product.applicationArea);
+    setSanitaryRegistration(product.sanitaryRegistration || '');
   };
 
   /**
@@ -344,6 +364,9 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
       activeIngredient: activeIngredient.trim(),
       dosage: dosage.trim(),
       applicationArea: applicationArea.trim(),
+      sanitaryRegistration: sanitaryRegistration.trim(),
+      batch: batch.trim(),
+      quantityApplied: quantityApplied.trim(),
     };
 
     // Si está online, guardar o actualizar en Firebase
@@ -374,6 +397,9 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     setActiveIngredient('');
     setDosage('');
     setApplicationArea('');
+    setSanitaryRegistration('');
+    setBatch('');
+    setQuantityApplied('');
 
     // Mostrar mensaje apropiado
     if (savedToFirebase) {
@@ -601,8 +627,34 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
               label="Área de Aplicación"
               value={applicationArea}
               onChangeText={setApplicationArea}
-              placeholder="Ej. Cocina, Baños, Perimetro"
+              placeholder="Ej. Cocina, Baños, Perímetro"
             />
+
+            <InputField
+              label="Registro sanitario"
+              value={sanitaryRegistration}
+              onChangeText={setSanitaryRegistration}
+              placeholder="Ej. 123-P-AGRO"
+              autoCapitalize="characters"
+            />
+
+            <View style={styles.productRow}>
+              <InputField
+                label="Lote"
+                value={batch}
+                onChangeText={setBatch}
+                placeholder="Ej. L2304"
+                autoCapitalize="characters"
+                style={styles.productHalf}
+              />
+              <InputField
+                label="Cantidad aplicada"
+                value={quantityApplied}
+                onChangeText={setQuantityApplied}
+                placeholder="Ej. 500 ml"
+                style={styles.productHalf}
+              />
+            </View>
 
             <PrimaryButton
               label="Agregar Producto"
@@ -621,8 +673,20 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
                     <View style={styles.productInfo}>
                       <Text style={styles.productName}>{product.name}</Text>
                       <Text style={styles.productDetails}>
-                        {product.activeIngredient} - {product.dosage}
+                        {[product.activeIngredient, product.dosage, product.quantityApplied]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </Text>
+                      {(product.sanitaryRegistration || product.batch) && (
+                        <Text style={styles.productArea}>
+                          {[
+                            product.sanitaryRegistration && `Reg. ${product.sanitaryRegistration}`,
+                            product.batch && `Lote ${product.batch}`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      )}
                       {product.applicationArea && (
                         <Text style={styles.productArea}>
                           Área: {product.applicationArea}
@@ -672,7 +736,14 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
             />
           </SectionContainer>
 
-          
+          {/* SECCIÓN 5: FOTOS */}
+          <SectionContainer title="5. Fotos">
+            <PhotoPicker
+              photos={formData.photos}
+              onChange={(photos) => setFormData((prev) => ({ ...prev, photos }))}
+            />
+          </SectionContainer>
+
           {/* ESPACIO PARA BOTONES INFERIORES */}
           <View style={styles.spacer} />
         </ScrollView>
@@ -696,6 +767,13 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+  },
+  productRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+  },
+  productHalf: {
     flex: 1,
   },
   header: {

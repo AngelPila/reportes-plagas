@@ -8,3 +8,4 @@ export { ScreenContainer } from './ScreenContainer';
 export { BotonGenerarPDF } from './BotonGenerarPDF';
 export { ProductAutocomplete } from './ProductAutocomplete';
 export { PlusIcon } from './PlusIcon';
+export { PhotoPicker } from './PhotoPicker';

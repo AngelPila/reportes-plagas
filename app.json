@@ -15,10 +15,7 @@
         "backgroundColor": "#ffffff"
       },
       "predictiveBackGestureEnabled": false,
-      "permissions": [
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
-      ]
+      "permissions": []
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -31,6 +28,14 @@
           "backgroundColor": "#ffffff",
           "imageWidth": 200,
           "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "La app usa la cámara para tomar fotos de evidencia en los reportes.",
+          "photosPermission": "La app usa tus fotos para adjuntar evidencia y el logo de la empresa.",
+          "microphonePermission": false
         }
       ]
     ]

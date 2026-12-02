@@ -117,6 +117,7 @@ export const createProduct = async (product: Product): Promise<ProductDocument> 
       activeIngredient: product.activeIngredient.trim(),
       dosage: product.dosage.trim(),
       applicationArea: product.applicationArea.trim(),
+      sanitaryRegistration: (product.sanitaryRegistration || '').trim(),
       usageCount: 1,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -205,6 +206,12 @@ export const getOrCreateProduct = async (product: Product): Promise<ProductDocum
     if (existing) {
       // Incrementar contador de uso
       await incrementProductUsage(existing.id);
+      // Completar el registro sanitario si el catálogo no lo tenía
+      const reg = (product.sanitaryRegistration || '').trim();
+      if (reg && !existing.sanitaryRegistration) {
+        await updateDoc(doc(getDb(), 'products', existing.id), { sanitaryRegistration: reg });
+        return { ...existing, sanitaryRegistration: reg };
+      }
       return existing;
     }
     

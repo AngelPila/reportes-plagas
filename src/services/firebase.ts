@@ -31,6 +31,7 @@ import {
   onSnapshot,
   DocumentData,
   QuerySnapshot,
+  runTransaction,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase.config';
 import { PestReport, ReportFormData } from '../types/reports';
@@ -70,45 +71,54 @@ export const getDb = (): Firestore => {
 };
 
 /**
- * Crea un nuevo reporte en Firestore
- * @param reportData - Datos del formulario del reporte
- * @param technicianId - ID del técnico (para filtros futuros)
- * @returns ID del documento creado
+ * Reserva el siguiente número correlativo (counters/reports) y crea el
+ * reporte en la misma transacción, así dos técnicos nunca reciben el
+ * mismo número. El contador se reinicia cada año: CP-2026-0001, CP-2026-0002…
  */
 export const createReport = async (
   reportData: ReportFormData,
-  technicianId: string
+  technicianId: string,
+  prefix: string = 'CP',
+  db: Firestore = getDb()
 ): Promise<string> => {
-  try {
-    const db = getDb();
-    const reportsCollection = collection(db, 'reports');
+  const counterRef = doc(db, 'counters', 'reports');
+  const reportRef = doc(collection(db, 'reports'));
+  const now = new Date();
+  const year = now.getFullYear();
 
-    const documentData: any = {
-      ...reportData,
-      status: 'draft' as const,
-      technicianId,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+  const documentData: Record<string, unknown> = {
+    ...reportData,
+    status: 'draft',
+    technicianId,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+  // Firestore no acepta undefined
+  Object.keys(documentData).forEach((key) => {
+    if (documentData[key] === undefined) delete documentData[key];
+  });
 
-    // Remover campos undefined - Firebase no acepta undefined
-    Object.keys(documentData).forEach((key) => {
-      if (documentData[key] === undefined) {
-        delete documentData[key];
-      }
-    });
+  // Si otro técnico tomó el mismo número un instante antes, las reglas
+  // rechazan el guardado (el contador solo avanza de 1 en 1). En ese caso
+  // se vuelve a leer el contador y se intenta con el número siguiente.
+  const MAX_ATTEMPTS = 8;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await runTransaction(db, async (tx) => {
+        const counter = await tx.get(counterRef);
+        const data = counter.exists() ? counter.data() : null;
+        const next = data && data.year === year ? (data.last as number) + 1 : 1;
+        const reportNumber = `${prefix}-${year}-${String(next).padStart(4, '0')}`;
 
-    const docRef = await addDoc(reportsCollection, documentData);
-
-    console.log(`✅ Reporte creado: ${docRef.id}`);
-    return docRef.id;
-  } catch (error) {
-    console.error('❌ Error creando reporte:', error);
-    throw new Error(
-      error instanceof Error
-        ? error.message
-        : 'Error desconocido al crear reporte'
-    );
+        tx.set(counterRef, { year, last: next });
+        tx.set(reportRef, { ...documentData, reportNumber });
+      });
+      return reportRef.id;
+    } catch (error: any) {
+      const retryable = error?.code === 'permission-denied' || error?.code === 'aborted';
+      if (!retryable || attempt >= MAX_ATTEMPTS) throw error;
+      await new Promise((r) => setTimeout(r, 100 * attempt + Math.random() * 200));
+    }
   }
 };
 

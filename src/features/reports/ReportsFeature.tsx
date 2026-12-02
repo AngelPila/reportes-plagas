@@ -5,6 +5,7 @@ import {
   CreateReportScreen,
   ReportDetailScreen,
   SignatureScreen,
+  CompanyScreen,
 } from '../../screens';
 import { ReportFormData, PestReport } from '../../types/reports';
 import { theme } from '../../theme/theme';
@@ -25,10 +26,11 @@ import {
   checkConnection,
   getSyncStatus,
   syncPendingReports,
+  getCompany,
 } from '../../services';
 import type { UserProfile } from '../../services';
 
-type AppScreen = 'dashboard' | 'createReport' | 'reportDetail' | 'sign';
+type AppScreen = 'dashboard' | 'createReport' | 'reportDetail' | 'sign' | 'company';
 
 interface ReportFlowState {
   currentScreen: AppScreen;
@@ -80,6 +82,9 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
 
         // Inicializar Firebase
         initializeFirebase();
+
+        // Guardar en el teléfono los datos de la empresa (para PDF y numeración sin internet)
+        getCompany().catch(() => undefined);
 
         // El admin ve todos los reportes; el técnico solo los suyos
         const onReports = (reports: PestReport[]) => {
@@ -473,6 +478,7 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
           userName={profile.name}
           isAdmin={isAdmin}
           onSignOut={handleSignOut}
+          onOpenCompany={() => setState((prev) => ({ ...prev, currentScreen: 'company' }))}
         />
       )}
 
@@ -494,6 +500,12 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
           onExportPDF={handleExportPDF}
           onBack={handleBackToDetail}
           canDelete={isAdmin || currentReport.status !== 'signed'}
+        />
+      )}
+
+      {state.currentScreen === 'company' && isAdmin && (
+        <CompanyScreen
+          onBack={() => setState((prev) => ({ ...prev, currentScreen: 'dashboard' }))}
         />
       )}
 

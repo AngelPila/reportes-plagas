@@ -38,14 +38,40 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && request.resource.data.technicianId == request.auth.uid
-        && request.resource.data.status == 'draft';
+        && request.resource.data.status == 'draft'
+        && request.resource.data.reportNumber is string
+        && request.resource.data.reportNumber.matches('^[A-Z0-9]{1,6}-[0-9]{4}-[0-9]{4,}$');
 
-      // Solo se edita mientras no esté firmado, y nadie cambia el dueño
+      // Solo se edita mientras no esté firmado; nadie cambia el dueño ni el número
       allow update: if (isOwner() || isAdmin())
         && resource.data.status != 'signed'
-        && request.resource.data.technicianId == resource.data.technicianId;
+        && request.resource.data.technicianId == resource.data.technicianId
+        && request.resource.data.get('reportNumber', null) == resource.data.get('reportNumber', null);
 
       allow delete: if isAdmin() || (isOwner() && resource.data.status != 'signed');
+    }
+
+    // Contador de números correlativos: solo puede avanzar de uno en uno
+    // (o volver a 1 cuando cambia el año)
+    match /counters/reports {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['year', 'last'])
+        && request.resource.data.last == 1;
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['year', 'last'])
+        && (
+          (request.resource.data.year == resource.data.year
+            && request.resource.data.last == resource.data.last + 1)
+          || (request.resource.data.year > resource.data.year
+            && request.resource.data.last == 1)
+        );
+    }
+
+    // Datos de la empresa para el PDF: todos leen, solo el admin cambia
+    match /settings/company {
+      allow read: if signedIn();
+      allow write: if isAdmin();
     }
 
     // Catálogos compartidos por todo el equipo

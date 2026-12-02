@@ -5,6 +5,7 @@ import { theme } from '../theme/theme';
 interface ReportSummaryCardProps {
   clientName: string;
   reportDate: string;
+  reportNumber?: string;
   status?: 'draft' | 'completed' | 'signed';
   onPress?: () => void;
   style?: ViewStyle;
@@ -13,6 +14,7 @@ interface ReportSummaryCardProps {
 export const ReportSummaryCard: React.FC<ReportSummaryCardProps> = ({
   clientName,
   reportDate,
+  reportNumber,
   status = 'draft',
   onPress,
   style,
@@ -58,7 +60,9 @@ export const ReportSummaryCard: React.FC<ReportSummaryCardProps> = ({
       <View style={styles.header}>
         <View style={styles.titleContainer}>
           <Text style={styles.clientName}>{clientName}</Text>
-          <Text style={styles.date}>{reportDate}</Text>
+          <Text style={styles.date}>
+            {reportNumber ? `${reportNumber} · ${reportDate}` : reportDate}
+          </Text>
         </View>
         <View
           style={[

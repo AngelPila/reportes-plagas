@@ -2,6 +2,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { PestReport } from '../types/reports';
 import { generarPlantillaHTML } from '../utils/pdfTemplate';
+import { getCompany } from './companyService';
 import { Alert } from 'react-native';
 
 /**
@@ -34,7 +35,8 @@ export const generarPDFReporte = async (
   try {
     // 1️⃣ GENERAR EL HTML
     console.log('🔄 Generando HTML del reporte...');
-    const htmlContent = generarPlantillaHTML(report);
+    const company = await getCompany();
+    const htmlContent = generarPlantillaHTML(report, company);
 
     // 2️⃣ GENERAR EL PDF CON EXPO-PRINT
     // expo-print genera el PDF y devuelve la URI

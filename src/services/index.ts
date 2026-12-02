@@ -61,3 +61,10 @@ export {
   resetPassword,
 } from './auth';
 export type { UserProfile, UserRole } from './auth';
+
+export {
+  getCompany,
+  getCachedCompany,
+  saveCompany,
+  EMPTY_COMPANY,
+} from './companyService';
