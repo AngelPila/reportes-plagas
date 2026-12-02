@@ -5,8 +5,13 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@firebase/auth": ["./node_modules/@firebase/auth/dist/rn/index.rn.d.ts"]
+      "@firebase/auth": [
+        "./node_modules/@firebase/auth/dist/rn/index.rn.d.ts"
+      ]
     }
   },
-  "include": ["index.ts", "App.tsx", "src"]
+  "include": [
+    "app",
+    "src"
+  ]
 }

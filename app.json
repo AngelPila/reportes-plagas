@@ -37,7 +37,9 @@
           "photosPermission": "La app usa tus fotos para adjuntar evidencia y el logo de la empresa.",
           "microphonePermission": false
         }
-      ]
-    ]
+      ],
+      "expo-router"
+    ],
+    "scheme": "controlplagas"
   }
 }

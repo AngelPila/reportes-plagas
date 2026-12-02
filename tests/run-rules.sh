@@ -10,4 +10,4 @@ DOCKER
 docker --context default run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD":/app -w /app reportes-plagas-emulator \
   firebase emulators:exec --only firestore --project demo-control-plagas \
-  "npx tsx tests/rules.test.ts"
+  "npx tsx tests/rules.test.ts && npx tsx tests/multitenant.test.ts"

@@ -54,9 +54,9 @@ export {
 
 export {
   getFirebaseAuth,
-  loadProfile,
   subscribeToAuth,
   signIn,
+  signUp,
   signOut,
   resetPassword,
 } from './auth';

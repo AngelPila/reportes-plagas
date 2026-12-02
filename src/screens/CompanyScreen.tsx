@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import {
   ScreenContainer,
@@ -26,6 +27,8 @@ import { getCompany, saveCompany, EMPTY_COMPANY } from '../services';
 
 interface CompanyScreenProps {
   onBack: () => void;
+  /** Dentro de la navegación con encabezado: sin título propio ni margen superior */
+  embedded?: boolean;
 }
 
 /** El logo se guarda chico (PNG de 400 px) para que el PDF cargue rápido */
@@ -47,10 +50,11 @@ const pickLogo = async (): Promise<string | null> => {
   return `data:image/png;base64,${out.base64}`;
 };
 
-export const CompanyScreen: React.FC<CompanyScreenProps> = ({ onBack }) => {
+export const CompanyScreen: React.FC<CompanyScreenProps> = ({ onBack, embedded = false }) => {
   const [company, setCompany] = useState<CompanyInfo>(EMPTY_COMPANY);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     getCompany().then((c) => {
@@ -107,13 +111,21 @@ export const CompanyScreen: React.FC<CompanyScreenProps> = ({ onBack }) => {
     );
   }
 
+  // Función (no componente) para no rearmar el formulario en cada tecla
+  const wrap = (children: React.ReactNode) =>
+    embedded ? (
+      <View style={[styles.flex, styles.embedded, { paddingBottom: insets.bottom }]}>{children}</View>
+    ) : (
+      <ScreenContainer scrollable={false}>{children}</ScreenContainer>
+    );
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScreenContainer scrollable={false}>
-        <Text style={styles.title}>Datos de la empresa</Text>
+      {wrap(<>
+        {!embedded && <Text style={styles.title}>Datos de la empresa</Text>}
         <Text style={styles.subtitle}>Salen en el encabezado de cada reporte PDF.</Text>
 
         <ScrollView style={styles.flex} keyboardShouldPersistTaps="handled">
@@ -175,13 +187,14 @@ export const CompanyScreen: React.FC<CompanyScreenProps> = ({ onBack }) => {
           <SecondaryButton label="Cancelar" onPress={onBack} style={styles.half} />
           <PrimaryButton label="Guardar" onPress={handleSave} loading={saving} style={styles.half} />
         </View>
-      </ScreenContainer>
+      </>)}
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  embedded: { paddingHorizontal: theme.spacing.md, paddingTop: theme.spacing.md, backgroundColor: theme.colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   title: {
     fontSize: theme.typography.sizes['2xl'],

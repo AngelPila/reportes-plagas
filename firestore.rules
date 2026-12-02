@@ -1,32 +1,211 @@
 rules_version = '2';
 
-// Reglas de seguridad de Control de Plagas
-// - Sin sesión no se puede leer ni escribir nada.
-// - El técnico ve y edita solo sus reportes; el admin ve todos.
-// - Un reporte firmado ya no se puede editar. Solo el admin puede borrarlo.
-// - El rol "admin" solo se asigna desde la consola de Firebase.
+// Reglas de Control de Plagas (multiempresa)
+//
+// - Cada usuario pertenece a una empresa (users/{uid}.companyId) con un rol:
+//   owner (dueño), admin o technician.
+// - Solo se ven los datos de la propia empresa. Un usuario desactivado no ve nada.
+// - Dueño y admins administran clientes, locales, estaciones y equipo.
+// - Los técnicos leen todo lo de su empresa y agregan productos al catálogo.
+// - Al final quedan las reglas de la versión anterior (reports, clients,
+//   products, counters, settings en la raíz) mientras se migra a "visitas".
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---------- utilidades ----------
     function signedIn() {
       return request.auth != null;
     }
 
-    function isAdmin() {
-      return signedIn()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
     }
 
+    function me() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(userPath(request.auth.uid));
+    }
+
+    function isActive() {
+      return me().get('active', true) == true;
+    }
+
+    function memberOf(cid) {
+      return hasProfile() && isActive() && me().get('companyId', null) == cid;
+    }
+
+    function managerOf(cid) {
+      return memberOf(cid) && me().role in ['owner', 'admin'];
+    }
+
+    function onlyChanged(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function unchanged(keys) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
+    }
+
+    function text(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/invites/$(code);
+    }
+
+    // El usuario se suma con una invitación válida, sin usar, para su correo,
+    // y en la misma escritura la marca como usada por él.
+    function validInvite(code, uid) {
+      let before = get(invitePath(code)).data;
+      let after = getAfter(invitePath(code)).data;
+      return exists(invitePath(code))
+        && before.usedBy == null
+        && before.email == myEmail()
+        && after.usedBy == uid
+        && before.companyId == request.resource.data.companyId
+        && before.role == request.resource.data.role;
+    }
+
+    // ---------- usuarios ----------
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      // Cada quien crea su propio perfil, siempre como técnico
+      allow read: if signedIn()
+        && (request.auth.uid == uid || managerOf(resource.data.get('companyId', null)));
+
+      // Al crear la cuenta: sin empresa y sin rol
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.role == 'technician';
-      // Puede cambiar su nombre, pero no su rol
-      allow update: if (signedIn() && request.auth.uid == uid
-          && request.resource.data.role == resource.data.role)
-        || isAdmin();
-      allow delete: if isAdmin();
+        && request.resource.data.keys().hasOnly(['email', 'name', 'companyId', 'role', 'active', 'createdAt', 'updatedAt'])
+        && request.resource.data.companyId == null
+        && request.resource.data.role == null
+        && request.resource.data.active == true
+        && request.resource.data.email == myEmail()
+        && text(request.resource.data.name, 80);
+
+      allow update: if signedIn() && (
+        // 1) Cambiar mi nombre
+        (request.auth.uid == uid
+          && onlyChanged(['name', 'updatedAt'])
+          && text(request.resource.data.name, 80))
+
+        // 2) Fundar una empresa: quedo como dueño de una empresa nueva cuyo ownerUid soy yo
+        || (request.auth.uid == uid
+          && resource.data.get('companyId', null) == null
+          && onlyChanged(['companyId', 'role', 'updatedAt'])
+          && request.resource.data.role == 'owner'
+          && !exists(/databases/$(database)/documents/companies/$(request.resource.data.companyId))
+          && getAfter(/databases/$(database)/documents/companies/$(request.resource.data.companyId)).data.ownerUid == uid)
+
+        // 3) Sumarme a una empresa con una invitación
+        || (request.auth.uid == uid
+          && resource.data.get('companyId', null) == null
+          && onlyChanged(['companyId', 'role', 'inviteCode', 'updatedAt'])
+          && validInvite(request.resource.data.inviteCode, uid))
+
+        // 4) Un admin cambia el rol o desactiva a alguien de su empresa
+        //    (no a sí mismo, no al dueño, y nunca lo hace dueño)
+        || (managerOf(resource.data.get('companyId', null))
+          && request.auth.uid != uid
+          && resource.data.role != 'owner'
+          && onlyChanged(['role', 'active', 'updatedAt'])
+          && request.resource.data.role in ['admin', 'technician']
+          && request.resource.data.active is bool)
+      );
+
+      allow delete: if false;
+    }
+
+    // ---------- invitaciones ----------
+    match /invites/{code} {
+      allow read: if signedIn()
+        && (managerOf(resource.data.companyId) || resource.data.email == myEmail());
+
+      allow create: if managerOf(request.resource.data.companyId)
+        && request.resource.data.code == code
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.role in ['admin', 'technician']
+        && request.resource.data.usedBy == null
+        && request.resource.data.email is string
+        && request.resource.data.email.size() > 3;
+
+      // Usar la invitación: solo la persona invitada y solo para unirse a esa empresa
+      allow update: if signedIn()
+        && resource.data.usedBy == null
+        && resource.data.email == myEmail()
+        && onlyChanged(['usedBy', 'usedAt'])
+        && request.resource.data.usedBy == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.companyId == resource.data.companyId;
+
+      allow delete: if managerOf(resource.data.companyId);
+    }
+
+    // ---------- empresas ----------
+    match /companies/{cid} {
+      allow read: if memberOf(cid);
+
+      // Fundar empresa: solo quien todavía no pertenece a ninguna, y en la
+      // misma escritura queda como dueño
+      allow create: if hasProfile()
+        && me().get('companyId', null) == null
+        && request.resource.data.ownerUid == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.companyId == cid
+        && text(request.resource.data.name, 120)
+        && request.resource.data.name.size() > 0;
+
+      allow update: if managerOf(cid) && unchanged(['ownerUid', 'createdAt']);
+      allow delete: if false;
+
+      match /clients/{id} {
+        allow read: if memberOf(cid);
+        allow create: if managerOf(cid)
+          && text(request.resource.data.name, 160)
+          && request.resource.data.name.size() > 0;
+        allow update: if managerOf(cid) && unchanged(['createdAt']);
+        allow delete: if false; // se desactivan, no se borran (tienen historial)
+      }
+
+      match /sites/{id} {
+        allow read: if memberOf(cid);
+        allow create: if managerOf(cid)
+          && exists(/databases/$(database)/documents/companies/$(cid)/clients/$(request.resource.data.clientId))
+          && request.resource.data.lastStationNumber == 0
+          && text(request.resource.data.name, 160)
+          && request.resource.data.name.size() > 0;
+        // El contador de estaciones solo avanza, y el local no cambia de cliente
+        allow update: if managerOf(cid)
+          && unchanged(['clientId', 'createdAt'])
+          && request.resource.data.lastStationNumber >= resource.data.lastStationNumber;
+        allow delete: if false;
+      }
+
+      match /stations/{id} {
+        allow read: if memberOf(cid);
+        allow create: if managerOf(cid)
+          && get(/databases/$(database)/documents/companies/$(cid)/sites/$(request.resource.data.siteId)).data.clientId
+             == request.resource.data.clientId
+          && request.resource.data.code is string;
+        // El código y a qué local pertenece no se cambian
+        allow update: if managerOf(cid) && unchanged(['code', 'siteId', 'clientId', 'createdAt']);
+        allow delete: if false;
+      }
+
+      match /products/{id} {
+        allow read, create, update: if memberOf(cid);
+        allow delete: if managerOf(cid);
+      }
+    }
+
+    // =====================================================================
+    // Versión anterior (raíz): se mantiene mientras se migra a visitas.
+    // =====================================================================
+    function isLegacyAdmin() {
+      return hasProfile() && isActive() && me().role in ['owner', 'admin'];
     }
 
     match /reports/{reportId} {
@@ -34,7 +213,7 @@ service cloud.firestore {
         return signedIn() && resource.data.technicianId == request.auth.uid;
       }
 
-      allow read: if isOwner() || isAdmin();
+      allow read: if isOwner() || isLegacyAdmin();
 
       allow create: if signedIn()
         && request.resource.data.technicianId == request.auth.uid
@@ -42,17 +221,14 @@ service cloud.firestore {
         && request.resource.data.reportNumber is string
         && request.resource.data.reportNumber.matches('^[A-Z0-9]{1,6}-[0-9]{4}-[0-9]{4,}$');
 
-      // Solo se edita mientras no esté firmado; nadie cambia el dueño ni el número
-      allow update: if (isOwner() || isAdmin())
+      allow update: if (isOwner() || isLegacyAdmin())
         && resource.data.status != 'signed'
         && request.resource.data.technicianId == resource.data.technicianId
         && request.resource.data.get('reportNumber', null) == resource.data.get('reportNumber', null);
 
-      allow delete: if isAdmin() || (isOwner() && resource.data.status != 'signed');
+      allow delete: if isLegacyAdmin() || (isOwner() && resource.data.status != 'signed');
     }
 
-    // Contador de números correlativos: solo puede avanzar de uno en uno
-    // (o volver a 1 cuando cambia el año)
     match /counters/reports {
       allow read: if signedIn();
       allow create: if signedIn()
@@ -68,21 +244,19 @@ service cloud.firestore {
         );
     }
 
-    // Datos de la empresa para el PDF: todos leen, solo el admin cambia
     match /settings/company {
       allow read: if signedIn();
-      allow write: if isAdmin();
+      allow write: if isLegacyAdmin();
     }
 
-    // Catálogos compartidos por todo el equipo
     match /products/{id} {
       allow read, create, update: if signedIn();
-      allow delete: if isAdmin();
+      allow delete: if isLegacyAdmin();
     }
 
     match /clients/{id} {
       allow read, create, update: if signedIn();
-      allow delete: if isAdmin();
+      allow delete: if isLegacyAdmin();
     }
   }
 }

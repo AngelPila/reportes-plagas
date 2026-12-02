@@ -32,6 +32,7 @@ import {
   DocumentData,
   QuerySnapshot,
   runTransaction,
+  connectFirestoreEmulator,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase.config';
 import { PestReport, ReportFormData } from '../types/reports';
@@ -56,9 +57,16 @@ export const getFirebaseApp = (): FirebaseApp => {
 export const initializeFirebase = (): Firestore => {
   if (!db) {
     db = getFirestore(getFirebaseApp());
+    if (EMULATOR_HOST) connectFirestoreEmulator(db, EMULATOR_HOST, 8180);
   }
   return db;
 };
+
+/**
+ * Para probar sin tocar datos reales: EXPO_PUBLIC_EMULATOR_HOST=127.0.0.1
+ * conecta Firestore (8180) y Auth (9099) a los emuladores locales.
+ */
+export const EMULATOR_HOST = process.env.EXPO_PUBLIC_EMULATOR_HOST || '';
 
 /**
  * Obtiene la instancia de Firestore

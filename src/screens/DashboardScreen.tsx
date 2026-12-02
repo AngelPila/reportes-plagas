@@ -24,6 +24,7 @@ interface DashboardScreenProps {
   isAdmin?: boolean;
   onSignOut?: () => void;
   onOpenCompany?: () => void;
+  onHome?: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -40,6 +41,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   isAdmin = false,
   onSignOut,
   onOpenCompany,
+  onHome,
 }) => {
 
   /**
@@ -62,6 +64,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 {userName ? `${userName}${isAdmin ? ' · Administrador' : ''}` : 'Gestión de servicios'}
               </Text>
             </View>
+            {onHome && (
+              <TouchableOpacity onPress={onHome} style={styles.signOut} hitSlop={8}>
+                <Text style={styles.signOutText}>‹ Inicio</Text>
+              </TouchableOpacity>
+            )}
             {isAdmin && onOpenCompany && (
               <TouchableOpacity onPress={onOpenCompany} style={styles.signOut} hitSlop={8}>
                 <Text style={styles.signOutText}>Empresa</Text>

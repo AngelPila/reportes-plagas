@@ -1,11 +1,11 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Alert, ActivityIndicator, BackHandler } from 'react-native';
+import { router } from 'expo-router';
 import {
   DashboardScreen,
   CreateReportScreen,
   ReportDetailScreen,
   SignatureScreen,
-  CompanyScreen,
 } from '../../screens';
 import { ReportFormData, PestReport } from '../../types/reports';
 import { theme } from '../../theme/theme';
@@ -19,7 +19,6 @@ import {
   validateFirebaseConfig,
   listenToTechnicianReports,
   listenToAllReports,
-  signOut,
   setupAutoSync,
   createReportWithOfflineSupport,
   descargarPDFReporte,
@@ -30,7 +29,7 @@ import {
 } from '../../services';
 import type { UserProfile } from '../../services';
 
-type AppScreen = 'dashboard' | 'createReport' | 'reportDetail' | 'sign' | 'company';
+type AppScreen = 'dashboard' | 'createReport' | 'reportDetail' | 'sign';
 
 interface ReportFlowState {
   currentScreen: AppScreen;
@@ -172,23 +171,8 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
         return true; // Previene el comportamiento por defecto (salir de la app)
       }
 
-      // Si está en el dashboard, confirmar salida
-      Alert.alert(
-        'Salir',
-        '¿Deseas salir de la aplicación?',
-        [
-          {
-            text: 'Cancelar',
-            onPress: () => null,
-            style: 'cancel',
-          },
-          {
-            text: 'Salir',
-            onPress: () => BackHandler.exitApp(),
-          },
-        ],
-        { cancelable: false }
-      );
+      // En el panel, volver al inicio de la app
+      router.back();
       return true; // Previene salir inmediatamente
     };
 
@@ -416,18 +400,6 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
     [state.selectedReportId]
   );
 
-  const handleSignOut = useCallback(async () => {
-    const status = await getSyncStatus();
-    const warning =
-      status.pendingCount > 0
-        ? `Tienes ${status.pendingCount} reporte(s) sin subir. Si sales ahora no se subirán hasta que vuelvas a entrar con esta cuenta.`
-        : '¿Quieres cerrar sesión?';
-    Alert.alert('Cerrar sesión', warning, [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Cerrar sesión', style: 'destructive', onPress: () => signOut() },
-    ]);
-  }, []);
-
   const handleExportPDF = useCallback(async () => {
     const reportToExport = state.selectedReportId
       ? state.reports.find((r) => r.id === state.selectedReportId)
@@ -477,8 +449,7 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
           onViewReport={handleViewReport}
           userName={profile.name}
           isAdmin={isAdmin}
-          onSignOut={handleSignOut}
-          onOpenCompany={() => setState((prev) => ({ ...prev, currentScreen: 'company' }))}
+          onHome={() => router.back()}
         />
       )}
 
@@ -500,12 +471,6 @@ export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
           onExportPDF={handleExportPDF}
           onBack={handleBackToDetail}
           canDelete={isAdmin || currentReport.status !== 'signed'}
-        />
-      )}
-
-      {state.currentScreen === 'company' && isAdmin && (
-        <CompanyScreen
-          onBack={() => setState((prev) => ({ ...prev, currentScreen: 'dashboard' }))}
         />
       )}
 

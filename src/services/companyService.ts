@@ -4,11 +4,23 @@
  * Se guarda una copia en el teléfono para poder generar el PDF sin internet.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { getDb } from './firebase';
 import { CompanyInfo } from '../types/reports';
 
 const CACHE_KEY = '@reportes_plagas:company';
+
+/**
+ * Empresa del usuario con sesión. La fija SessionProvider; si está puesta,
+ * los datos se leen de companies/{id} (modelo nuevo); si no, de
+ * settings/company (versión anterior).
+ */
+let currentCompanyId: string | null = null;
+export const setCurrentCompanyId = (id: string | null) => {
+  currentCompanyId = id;
+};
+const companyRef = () =>
+  currentCompanyId ? doc(getDb(), 'companies', currentCompanyId) : doc(getDb(), 'settings', 'company');
 
 export const EMPTY_COMPANY: CompanyInfo = {
   name: '',
@@ -39,7 +51,7 @@ export const getCachedCompany = async (): Promise<CompanyInfo> => {
 /** Lee de Firestore y actualiza la copia local; si falla, usa la copia */
 export const getCompany = async (): Promise<CompanyInfo> => {
   try {
-    const snap = await getDoc(doc(getDb(), 'settings', 'company'));
+    const snap = await getDoc(companyRef());
     const company = normalize(snap.exists() ? (snap.data() as CompanyInfo) : undefined);
     await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(company));
     return company;
@@ -50,6 +62,10 @@ export const getCompany = async (): Promise<CompanyInfo> => {
 
 export const saveCompany = async (company: CompanyInfo): Promise<void> => {
   const data = { ...normalize(company), updatedAt: new Date().toISOString() };
-  await setDoc(doc(getDb(), 'settings', 'company'), data);
+  if (currentCompanyId) {
+    await updateDoc(companyRef(), data);
+  } else {
+    await setDoc(companyRef(), data);
+  }
   await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data));
 };

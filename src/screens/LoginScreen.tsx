@@ -11,6 +11,7 @@ import {
 import { ScreenContainer, InputField, PrimaryButton } from '../components';
 import { theme } from '../theme/theme';
 import { signIn, resetPassword } from '../services/auth';
+import { router } from 'expo-router';
 
 export const LoginScreen: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -55,7 +56,7 @@ export const LoginScreen: React.FC = () => {
       >
         <View style={styles.header}>
           <Text style={styles.title}>Control de Plagas</Text>
-          <Text style={styles.subtitle}>Entra con la cuenta que te dio tu empresa</Text>
+          <Text style={styles.subtitle}>Entra con tu correo y contraseña</Text>
         </View>
 
         <InputField
@@ -79,6 +80,10 @@ export const LoginScreen: React.FC = () => {
 
         <TouchableOpacity onPress={handleReset} style={styles.link}>
           <Text style={styles.linkText}>Olvidé mi contraseña</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => router.push('/signup')} style={styles.link}>
+          <Text style={styles.linkText}>¿No tienes cuenta? Crear una</Text>
         </TouchableOpacity>
       </KeyboardAvoidingView>
     </ScreenContainer>

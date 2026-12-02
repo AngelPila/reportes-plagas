@@ -64,10 +64,11 @@ const test = async (name: string, fn: () => Promise<unknown>) => {
     firestore: {
       rules: fs.readFileSync('firestore.rules', 'utf8'),
       host: '127.0.0.1',
-      port: 8080,
+      port: 8180,
     },
   });
 
+  await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'users', ADMIN), { role: 'admin', name: 'Admin' });
