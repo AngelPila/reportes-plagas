@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "helvetica",
+        "createdAt": "2026-12-02T19:25:41.095Z",
+        "reason": "Claude decided: PDF de reporte técnico impreso con expo-print sin internet; solo hay fuentes del sistema, y Helvetica/Arial es lo apropiado para un documento formal"
+      }
+    ]
+  }
+}
