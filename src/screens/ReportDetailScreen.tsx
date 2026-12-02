@@ -6,6 +6,7 @@ import {
   SecondaryButton,
   SectionContainer,
 } from '../components';
+import { formatServiceDate } from '../utils/dates';
 import { theme } from '../theme/theme';
 import { PestReport } from '../types/reports';
 
@@ -29,13 +30,7 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
   canDelete = true,
 }) => {
   const isSigned = report.status === 'signed';
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
+  const formatDate = (dateString: string) => formatServiceDate(dateString);
 
   /**
    * 📱 Maneja el botón "Atrás" de Android

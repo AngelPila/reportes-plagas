@@ -108,7 +108,7 @@ export const ProductAutocomplete: React.FC<ProductAutocompleteProps> = ({
   return (
     <View style={styles.container}>
       {/* Label */}
-      {label && <Text style={styles.label}>{label}</Text>}
+      {!!label && <Text style={styles.label}>{label}</Text>}
 
       {/* Input */}
       <View style={styles.inputContainer}>
@@ -140,7 +140,7 @@ export const ProductAutocomplete: React.FC<ProductAutocompleteProps> = ({
       </View>
 
       {/* Error */}
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {!!error && <Text style={styles.errorText}>{error}</Text>}
 
       {/* Suggestions dropdown */}
       {showSuggestions && suggestions.length > 0 && (

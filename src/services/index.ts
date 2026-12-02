@@ -46,13 +46,6 @@ export {
 } from './productsService';
 
 export {
-  getAllClients,
-  findClientByCedula,
-  createClient,
-  clearClientsCache,
-} from './clientsService';
-
-export {
   getFirebaseAuth,
   subscribeToAuth,
   signIn,

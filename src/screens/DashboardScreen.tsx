@@ -7,6 +7,7 @@ import {
   BotonGenerarPDF,
   PlusIcon,
 } from '../components';
+import { formatServiceDate } from '../utils/dates';
 import { theme } from '../theme/theme';
 import { PestReport } from '../types/reports';
 
@@ -154,9 +155,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <ReportSummaryCard
                   clientName={item.clientName}
                   reportNumber={item.reportNumber}
-                  reportDate={new Date(item.serviceDate).toLocaleDateString(
-                    'es-ES'
-                  )}
+                  reportDate={formatServiceDate(item.serviceDate, { day: 'numeric', month: 'numeric', year: 'numeric' })}
                   status={item.status}
                   onPress={() => onViewReport(item.id)}
                 />

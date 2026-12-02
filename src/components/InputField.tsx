@@ -78,7 +78,7 @@ export const InputField: React.FC<InputFieldProps> = ({
         }
         autoCorrect={!(secureTextEntry || keyboardType === 'email-address')}
       />
-      {error && (
+      {!!error && (
         <Text style={[styles.error, { color: input.errorBorderColor }]}>
           {error}
         </Text>

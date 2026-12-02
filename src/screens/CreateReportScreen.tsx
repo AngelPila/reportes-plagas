@@ -27,15 +27,24 @@ import {
   Product, 
   ProductDocument, 
   PestReport,
-  ClientDocument,
 } from '../types/reports';
 import { 
   checkConnection, 
   getOrCreateProduct,
-  getAllClients,
-  findClientByCedula,
-  createClient,
 } from '../services';
+import { useReadySession } from '../session/SessionProvider';
+import {
+  Directory,
+  EMPTY_DIRECTORY,
+  getCachedDirectory,
+  fetchDirectory,
+  clientFields,
+  siteFields,
+} from '../repositories/directory';
+import { createClient as createCompanyClient, EMPTY_CLIENT } from '../repositories/clients';
+import { createSite, emptySite } from '../repositories/sites';
+
+const OTHER_SITE = '__other';
 
 interface CreateReportScreenProps {
   onCancel: () => void;
@@ -50,8 +59,11 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   initialReport,
   defaultTechnicianName = '',
 }) => {
+  const { companyId, isManager } = useReadySession();
   const [formData, setFormData] = useState<ReportFormData>({
     // Datos del Cliente
+    clientId: initialReport?.clientId,
+    siteId: initialReport?.siteId,
     clientName: initialReport?.clientName || '',
     clientCedula: initialReport?.clientCedula || '',
     clientContact: initialReport?.clientContact || '',
@@ -76,12 +88,16 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isOnline, setIsOnline] = useState(true);
+  // Un reporte viejo sin cliente de la lista se edita como "nuevo" (texto libre)
   const [clientMode, setClientMode] = useState<'new' | 'existing'>(
-    initialReport?.clientCedula ? 'existing' : 'new'
+    initialReport && !initialReport.clientId ? 'new' : 'existing'
   );
-  const [clients, setClients] = useState<ClientDocument[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
-  const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const [directory, setDirectory] = useState<Directory>(EMPTY_DIRECTORY);
+  const [clientsLoading, setClientsLoading] = useState(true);
+  // Local elegido: id de la lista, OTHER_SITE (escrito a mano) o '' (sin elegir)
+  const [siteChoice, setSiteChoice] = useState<string>(
+    initialReport?.siteId ?? (initialReport?.clientId ? OTHER_SITE : '')
+  );
   
   // Estado para el formulario de producto
   const [productName, setProductName] = useState('');
@@ -156,30 +172,28 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     checkConnection().then(setIsOnline);
   }, []);
 
+  // Clientes y locales: primero la copia del teléfono, luego lo del servidor
+  const editing = !!initialReport;
   useEffect(() => {
-    const loadClients = async () => {
-      setClientsLoading(true);
-      try {
-        const data = await getAllClients();
-        setClients(data);
-
-        if (initialReport?.clientCedula) {
-          const existing = data.find(
-            (client) => client.cedula === initialReport.clientCedula
-          );
-          if (existing) {
-            setSelectedClientId(existing.id);
-          }
-        }
-      } catch (error) {
-        console.error('Error cargando clientes:', error);
-      } finally {
+    let cancelled = false;
+    getCachedDirectory(companyId).then((cached) => {
+      if (!cancelled && cached.clients.length) {
+        setDirectory(cached);
         setClientsLoading(false);
       }
+    });
+    fetchDirectory(companyId)
+      .then((dir) => {
+        if (cancelled) return;
+        setDirectory(dir);
+        if (!editing && dir.clients.length === 0) setClientMode('new');
+      })
+      .catch(() => undefined)
+      .finally(() => !cancelled && setClientsLoading(false));
+    return () => {
+      cancelled = true;
     };
-
-    loadClients();
-  }, [initialReport?.clientCedula]);
+  }, [companyId, editing]);
 
   /**
    * ❌ Confirma antes de cancelar si hay datos en el formulario
@@ -225,43 +239,51 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     }
   };
 
-  const applyClientToForm = (client: ClientDocument) => {
-    setFormData((prev) => ({
-      ...prev,
-      clientName: client.name,
-      clientCedula: client.cedula,
-      clientContact: client.contact,
-      property: client.property || prev.property,
-      propertyAddress: client.propertyAddress || prev.propertyAddress,
-    }));
-    setErrors((prev) => ({
-      ...prev,
-      clientName: '',
-      clientCedula: '',
-      clientContact: '',
-    }));
-  };
+  const clearErrors = (...fields: string[]) =>
+    setErrors((prev) => ({ ...prev, ...Object.fromEntries(fields.map((f) => [f, ''])) }));
 
   const handleClientModeChange = (mode: 'new' | 'existing') => {
     setClientMode(mode);
-    setSelectedClientId('');
-
-    if (mode === 'new') {
-      setFormData((prev) => ({
-        ...prev,
-        clientName: '',
-        clientCedula: '',
-        clientContact: '',
-      }));
-    }
+    setSiteChoice('');
+    // Al cambiar de modo se empieza limpio: no queda mezclado un cliente de la
+    // lista con datos escritos a mano
+    setFormData((prev) => ({
+      ...prev,
+      clientId: undefined,
+      siteId: undefined,
+      clientName: '',
+      clientCedula: '',
+      clientContact: '',
+      property: '',
+      propertyAddress: '',
+    }));
   };
 
   const handleSelectExistingClient = (clientId: string) => {
-    setSelectedClientId(clientId);
-    const selected = clients.find((client) => client.id === clientId);
-    if (selected) {
-      applyClientToForm(selected);
-    }
+    const client = directory.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const sites = directory.sites.filter((x) => x.clientId === clientId);
+    setSiteChoice(sites.length === 1 ? sites[0].id : '');
+    setFormData((prev) => ({
+      ...prev,
+      ...clientFields(client),
+      // Si el cliente tiene un solo local, se elige solo
+      ...(sites.length === 1
+        ? siteFields(sites[0])
+        : { siteId: undefined, property: '', propertyAddress: '' }),
+    }));
+    clearErrors('clientName', 'clientCedula', 'property');
+  };
+
+  const handleSelectSite = (siteId: string) => {
+    setSiteChoice(siteId);
+    const site = directory.sites.find((x) => x.id === siteId);
+    setFormData((prev) =>
+      site
+        ? { ...prev, ...siteFields(site) }
+        : { ...prev, siteId: undefined, property: '', propertyAddress: '' }
+    );
+    clearErrors('property');
   };
 
   const validateForm = (): boolean => {
@@ -270,8 +292,8 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     if (!formData.clientName.trim()) {
       newErrors.clientName = 'El nombre del cliente es requerido';
     }
-    if (!formData.clientCedula.trim()) {
-      newErrors.clientCedula = 'La cédula del cliente es requerida';
+    if (clientMode === 'existing' && !formData.clientId) {
+      newErrors.clientName = 'Elige el cliente de la lista';
     }
     if (!formData.property.trim()) {
       newErrors.property = 'La propiedad es requerida';
@@ -300,42 +322,35 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
       return;
     }
 
-    // Sin internet Firestore no responde (se queda esperando): el reporte se
-    // guarda igual con los datos del cliente, solo no se agrega al catálogo.
-    const online = await checkConnection();
-    if (clientMode === 'new' && online) {
+    let data = formData;
+    // Un admin que escribe un cliente nuevo lo deja registrado (cliente y
+    // local) para la próxima vez. Sin internet Firestore se queda esperando,
+    // así que en ese caso el reporte se guarda solo con el texto.
+    if (clientMode === 'new' && isManager && !formData.clientId && (await checkConnection())) {
       try {
-        const existing = await findClientByCedula(formData.clientCedula);
-
-        if (existing) {
-          Alert.alert(
-            'Cliente existente',
-            'La cédula ya está registrada. Se usará el cliente existente.',
-            [{ text: 'OK' }]
-          );
-          setClientMode('existing');
-          setSelectedClientId(existing.id);
-          applyClientToForm(existing);
-        } else {
-          await createClient({
+        const taxId = formData.clientCedula.trim();
+        const existing = taxId ? directory.clients.find((c) => c.taxId === taxId) : undefined;
+        const clientId =
+          existing?.id ??
+          (await createCompanyClient(companyId, {
+            ...EMPTY_CLIENT,
             name: formData.clientName,
-            cedula: formData.clientCedula,
-            contact: formData.clientContact,
-            property: formData.property,
-            propertyAddress: formData.propertyAddress,
-          });
-        }
-      } catch (error) {
-        Alert.alert(
-          'Error',
-          'No se pudo registrar el cliente. Intenta de nuevo.',
-          [{ text: 'OK' }]
-        );
+            taxId,
+            contactName: formData.clientContact,
+          }));
+        const siteId = await createSite(companyId, {
+          ...emptySite(clientId),
+          name: formData.property,
+          address: formData.propertyAddress,
+        });
+        data = { ...formData, clientId, siteId };
+      } catch {
+        Alert.alert('Error', 'No se pudo registrar el cliente. Intenta de nuevo.');
         return;
       }
     }
 
-    onSaveReport(formData, initialReport?.id);
+    onSaveReport(data, initialReport?.id);
   };
 
   /**
@@ -448,14 +463,20 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   ];
 
   const clientModeOptions = [
-    { label: 'Cliente nuevo', value: 'new' },
     { label: 'Cliente registrado', value: 'existing' },
+    { label: 'Otro cliente (escribir)', value: 'new' },
   ];
 
-  const clientOptions = clients.map((client) => ({
-    label: `${client.cedula} - ${client.name}`,
+  const clientOptions = directory.clients.map((client) => ({
+    label: client.taxId ? `${client.name} · ${client.taxId}` : client.name,
     value: client.id,
   }));
+
+  const siteOptions = directory.sites
+    .filter((x) => x.clientId === formData.clientId)
+    .map((x) => ({ label: x.name, value: x.id }));
+
+  const fromList = clientMode === 'existing';
 
   return (
     <KeyboardAvoidingView
@@ -490,7 +511,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
           {/* SECCIÓN 1: DATOS DEL CLIENTE */}
           <SectionContainer title="1. Datos del Cliente">
             <SelectField
-              label="Tipo de Cliente"
+              label="Cliente"
               value={clientMode}
               options={clientModeOptions}
               onValueChange={(value) =>
@@ -498,73 +519,92 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
               }
             />
 
-            {clientMode === 'existing' && (
-              <SelectField
-                label="Cliente registrado (Cédula)"
-                value={selectedClientId}
-                options={clientOptions}
-                onValueChange={handleSelectExistingClient}
-                placeholder={clientsLoading ? 'Cargando clientes...' : 'Seleccionar cliente'}
-                disabled={clientsLoading || clientOptions.length === 0}
-                error={errors.clientCedula}
-              />
+            {fromList && (
+              <>
+                <SelectField
+                  label="Cliente registrado"
+                  value={formData.clientId || ''}
+                  options={clientOptions}
+                  onValueChange={handleSelectExistingClient}
+                  placeholder={
+                    clientsLoading
+                      ? 'Cargando clientes...'
+                      : clientOptions.length === 0
+                        ? 'Todavía no hay clientes registrados'
+                        : 'Elegir cliente'
+                  }
+                  disabled={clientsLoading || clientOptions.length === 0}
+                  error={errors.clientName}
+                />
+                {formData.clientId ? (
+                  <SelectField
+                    label="Local"
+                    value={siteChoice}
+                    options={[...siteOptions, { label: 'Otro lugar (escribir)', value: OTHER_SITE }]}
+                    onValueChange={handleSelectSite}
+                    placeholder="Elegir local"
+                    error={errors.property}
+                  />
+                ) : null}
+              </>
             )}
 
-            {clientMode === 'new' && (
-              <InputField
-                label="Cédula"
-                value={formData.clientCedula}
-                onChangeText={(text) =>
-                  handleInputChange('clientCedula', text)
-                }
-                placeholder="Ej. 0102030405"
-                keyboardType="number-pad"
-                error={errors.clientCedula}
-              />
+            {!fromList && (
+              <>
+                {!isManager && (
+                  <Text style={styles.hint}>
+                    Este cliente queda solo en el reporte. Para tenerlo en la lista, pídele al
+                    administrador que lo registre.
+                  </Text>
+                )}
+                <InputField
+                  label="Nombre del cliente"
+                  value={formData.clientName}
+                  onChangeText={(text) => handleInputChange('clientName', text)}
+                  placeholder="Ej. Restaurante El Sabor"
+                  error={errors.clientName}
+                />
+                <InputField
+                  label="RUC o cédula"
+                  value={formData.clientCedula}
+                  onChangeText={(text) => handleInputChange('clientCedula', text)}
+                  placeholder="Ej. 0992345678001"
+                  keyboardType="number-pad"
+                  error={errors.clientCedula}
+                />
+                <InputField
+                  label="Contacto"
+                  value={formData.clientContact}
+                  onChangeText={(text) => handleInputChange('clientContact', text)}
+                  placeholder="Ej. María López · 0991234567"
+                />
+              </>
             )}
 
-            <InputField
-              label="Nombre del Cliente"
-              value={formData.clientName}
-              onChangeText={(text) =>
-                handleInputChange('clientName', text)
-              }
-              placeholder="Ej. Restaurante El Sabor"
-              error={errors.clientName}
-              disabled={clientMode === 'existing'}
-            />
+            {/* El local elegido de la lista ya trae nombre y dirección */}
+            {(!fromList || (formData.clientId && siteChoice === OTHER_SITE)) && (
+              <>
+                <InputField
+                  label="Local o establecimiento"
+                  value={formData.property}
+                  onChangeText={(text) => handleInputChange('property', text)}
+                  placeholder="Ej. Matriz Urdesa"
+                  error={errors.property}
+                />
+                <InputField
+                  label="Dirección"
+                  value={formData.propertyAddress}
+                  onChangeText={(text) => handleInputChange('propertyAddress', text)}
+                  placeholder="Ej. Av. Víctor Emilio Estrada 812, Guayaquil"
+                  multiline
+                  numberOfLines={2}
+                />
+              </>
+            )}
 
-            <InputField
-              label="Contacto"
-              value={formData.clientContact}
-              onChangeText={(text) =>
-                handleInputChange('clientContact', text)
-              }
-              placeholder="Ej. +34 912 345 678"
-              keyboardType="phone-pad"
-              disabled={clientMode === 'existing'}
-            />
-
-            <InputField
-              label="Nombre de la Propiedad/Establecimiento"
-              value={formData.property}
-              onChangeText={(text) =>
-                handleInputChange('property', text)
-              }
-              placeholder="Ej. Cocina Industrial"
-              error={errors.property}
-            />
-
-            <InputField
-              label="Dirección"
-              value={formData.propertyAddress}
-              onChangeText={(text) =>
-                handleInputChange('propertyAddress', text)
-              }
-              placeholder="Ej. Calle Principal, 123"
-              multiline
-              numberOfLines={2}
-            />
+            {fromList && formData.siteId ? (
+              <Text style={styles.hint}>{formData.propertyAddress || 'Sin dirección registrada'}</Text>
+            ) : null}
           </SectionContainer>
 
           {/* SECCIÓN 2: DETALLES DEL SERVICIO */}
@@ -687,7 +727,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
                             .join(' · ')}
                         </Text>
                       )}
-                      {product.applicationArea && (
+                      {!!product.applicationArea && (
                         <Text style={styles.productArea}>
                           Área: {product.applicationArea}
                         </Text>
@@ -766,6 +806,11 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
+  hint: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.neutral.dark,
+    marginBottom: theme.spacing.md,
+  },
   container: {
     flex: 1,
   },

@@ -6,9 +6,10 @@ rules_version = '2';
 //   owner (dueño), admin o technician.
 // - Solo se ven los datos de la propia empresa. Un usuario desactivado no ve nada.
 // - Dueño y admins administran clientes, locales, estaciones y equipo.
-// - Los técnicos leen todo lo de su empresa y agregan productos al catálogo.
-// - Al final quedan las reglas de la versión anterior (reports, clients,
-//   products, counters, settings en la raíz) mientras se migra a "visitas".
+// - Los técnicos leen todo lo de su empresa, agregan productos al catálogo
+//   y hacen reportes; cada técnico ve solo los suyos, los admins ven todos.
+// - Nada vive en la raíz salvo users e invites: todo lo demás va dentro de
+//   companies/{id}.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -199,64 +200,48 @@ service cloud.firestore {
         allow read, create, update: if memberOf(cid);
         allow delete: if managerOf(cid);
       }
-    }
 
-    // =====================================================================
-    // Versión anterior (raíz): se mantiene mientras se migra a visitas.
-    // =====================================================================
-    function isLegacyAdmin() {
-      return hasProfile() && isActive() && me().role in ['owner', 'admin'];
-    }
+      // ---------- reportes ----------
+      match /reports/{id} {
+        function mine() {
+          return resource.data.technicianId == request.auth.uid;
+        }
 
-    match /reports/{reportId} {
-      function isOwner() {
-        return signedIn() && resource.data.technicianId == request.auth.uid;
+        allow read: if managerOf(cid) || (memberOf(cid) && mine());
+
+        // El número sale del contador de la empresa, que se escribe en la
+        // misma transacción: CP-2026-0007 solo si el contador queda en 7
+        allow create: if memberOf(cid)
+          && request.resource.data.technicianId == request.auth.uid
+          && request.resource.data.status == 'draft'
+          && request.resource.data.reportNumber is string
+          && request.resource.data.reportNumber.matches('^[A-Z0-9]{1,6}-[0-9]{4}-[0-9]{4,}$')
+          && int(request.resource.data.reportNumber.split('-')[2])
+             == getAfter(/databases/$(database)/documents/companies/$(cid)/counters/reports).data.last;
+
+        // Firmado, queda cerrado
+        allow update: if (managerOf(cid) || (memberOf(cid) && mine()))
+          && resource.data.status != 'signed'
+          && unchanged(['technicianId', 'reportNumber', 'createdAt']);
+
+        allow delete: if managerOf(cid) || (memberOf(cid) && mine() && resource.data.status != 'signed');
       }
 
-      allow read: if isOwner() || isLegacyAdmin();
-
-      allow create: if signedIn()
-        && request.resource.data.technicianId == request.auth.uid
-        && request.resource.data.status == 'draft'
-        && request.resource.data.reportNumber is string
-        && request.resource.data.reportNumber.matches('^[A-Z0-9]{1,6}-[0-9]{4}-[0-9]{4,}$');
-
-      allow update: if (isOwner() || isLegacyAdmin())
-        && resource.data.status != 'signed'
-        && request.resource.data.technicianId == resource.data.technicianId
-        && request.resource.data.get('reportNumber', null) == resource.data.get('reportNumber', null);
-
-      allow delete: if isLegacyAdmin() || (isOwner() && resource.data.status != 'signed');
-    }
-
-    match /counters/reports {
-      allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['year', 'last'])
-        && request.resource.data.last == 1;
-      allow update: if signedIn()
-        && request.resource.data.keys().hasOnly(['year', 'last'])
-        && (
-          (request.resource.data.year == resource.data.year
-            && request.resource.data.last == resource.data.last + 1)
-          || (request.resource.data.year > resource.data.year
-            && request.resource.data.last == 1)
-        );
-    }
-
-    match /settings/company {
-      allow read: if signedIn();
-      allow write: if isLegacyAdmin();
-    }
-
-    match /products/{id} {
-      allow read, create, update: if signedIn();
-      allow delete: if isLegacyAdmin();
-    }
-
-    match /clients/{id} {
-      allow read, create, update: if signedIn();
-      allow delete: if isLegacyAdmin();
+      // Numeración correlativa por año: solo avanza de 1 en 1
+      match /counters/reports {
+        allow read: if memberOf(cid);
+        allow create: if memberOf(cid)
+          && request.resource.data.keys().hasOnly(['year', 'last'])
+          && request.resource.data.last == 1;
+        allow update: if memberOf(cid)
+          && request.resource.data.keys().hasOnly(['year', 'last'])
+          && (
+            (request.resource.data.year == resource.data.year
+              && request.resource.data.last == resource.data.last + 1)
+            || (request.resource.data.year > resource.data.year
+              && request.resource.data.last == 1)
+          );
+      }
     }
   }
 }

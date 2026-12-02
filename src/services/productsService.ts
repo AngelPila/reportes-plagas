@@ -22,9 +22,15 @@ import {
   increment,
 } from 'firebase/firestore';
 import { getDb } from './firebase';
+import { requireCompanyId, getCurrentCompanyId } from './scope';
 import { ProductDocument, Product } from '../types/reports';
 
-const PRODUCTS_CACHE_KEY = '@reportes_plagas:products_cache';
+// Catálogo de productos de la empresa: companies/{id}/products
+const productsCol = () => collection(getDb(), 'companies', requireCompanyId(), 'products');
+const productDoc = (id: string) => doc(getDb(), 'companies', requireCompanyId(), 'products', id);
+
+// Una copia por empresa, para no mezclar catálogos en el mismo teléfono
+const cacheKey = () => `@reportes_plagas:products_cache:${getCurrentCompanyId() ?? 'none'}`;
 const CACHE_EXPIRY_MS = 1000 * 60 * 60; // 1 hora
 
 interface ProductsCache {
@@ -37,8 +43,7 @@ interface ProductsCache {
  */
 export const getAllProducts = async (): Promise<ProductDocument[]> => {
   try {
-    const db = getDb();
-    const productsCollection = collection(db, 'products');
+    const productsCollection = productsCol();
     const q = query(productsCollection, orderBy('usageCount', 'desc'));
     
     const querySnapshot = await getDocs(q);
@@ -71,8 +76,7 @@ export const searchProducts = async (searchTerm: string): Promise<ProductDocumen
   }
 
   try {
-    const db = getDb();
-    const productsCollection = collection(db, 'products');
+    const productsCollection = productsCol();
     
     // Búsqueda case-insensitive con startsWith
     const searchLower = searchTerm.toLowerCase();
@@ -109,8 +113,7 @@ export const searchProducts = async (searchTerm: string): Promise<ProductDocumen
  */
 export const createProduct = async (product: Product): Promise<ProductDocument> => {
   try {
-    const db = getDb();
-    const productsCollection = collection(db, 'products');
+    const productsCollection = productsCol();
     
     const productData = {
       name: product.name.trim(),
@@ -147,8 +150,7 @@ export const createProduct = async (product: Product): Promise<ProductDocument> 
  */
 export const findProductByName = async (name: string): Promise<ProductDocument | null> => {
   try {
-    const db = getDb();
-    const productsCollection = collection(db, 'products');
+    const productsCollection = productsCol();
     
     const q = query(
       productsCollection,
@@ -179,8 +181,7 @@ export const findProductByName = async (name: string): Promise<ProductDocument |
  */
 export const incrementProductUsage = async (productId: string): Promise<void> => {
   try {
-    const db = getDb();
-    const productRef = doc(db, 'products', productId);
+    const productRef = productDoc(productId);
     
     await updateDoc(productRef, {
       usageCount: increment(1),
@@ -209,7 +210,7 @@ export const getOrCreateProduct = async (product: Product): Promise<ProductDocum
       // Completar el registro sanitario si el catálogo no lo tenía
       const reg = (product.sanitaryRegistration || '').trim();
       if (reg && !existing.sanitaryRegistration) {
-        await updateDoc(doc(getDb(), 'products', existing.id), { sanitaryRegistration: reg });
+        await updateDoc(productDoc(existing.id), { sanitaryRegistration: reg });
         return { ...existing, sanitaryRegistration: reg };
       }
       return existing;
@@ -236,7 +237,7 @@ const saveProductsToCache = async (products: ProductDocument[]): Promise<void> =
       products,
       timestamp: Date.now(),
     };
-    await AsyncStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(cache));
+    await AsyncStorage.setItem(cacheKey(), JSON.stringify(cache));
   } catch (error) {
     console.error('Error guardando cache de productos:', error);
   }
@@ -247,7 +248,7 @@ const saveProductsToCache = async (products: ProductDocument[]): Promise<void> =
  */
 const getProductsFromCache = async (): Promise<ProductDocument[]> => {
   try {
-    const cacheJson = await AsyncStorage.getItem(PRODUCTS_CACHE_KEY);
+    const cacheJson = await AsyncStorage.getItem(cacheKey());
     if (!cacheJson) return [];
     
     const cache: ProductsCache = JSON.parse(cacheJson);
@@ -315,7 +316,7 @@ const addProductToCache = async (product: ProductDocument): Promise<void> => {
  */
 export const clearProductsCache = async (): Promise<void> => {
   try {
-    await AsyncStorage.removeItem(PRODUCTS_CACHE_KEY);
+    await AsyncStorage.removeItem(cacheKey());
     console.log('✅ Cache de productos limpiado');
   } catch (error) {
     console.error('Error limpiando cache de productos:', error);

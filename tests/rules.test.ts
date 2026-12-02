@@ -20,6 +20,8 @@ import { ReportFormData } from '../src/types/reports';
 const TECH = 'tech-1';
 const TECH2 = 'tech-2';
 const ADMIN = 'admin-1';
+const OTHER = 'other-1'; // técnico de otra empresa
+const C = 'c1';
 
 const form = (name: string, photos: string[] = []): ReportFormData => ({
   clientName: name,
@@ -71,32 +73,39 @@ const test = async (name: string, fn: () => Promise<unknown>) => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(doc(db, 'users', ADMIN), { role: 'admin', name: 'Admin' });
-    await setDoc(doc(db, 'users', TECH), { role: 'technician', name: 'Tec 1' });
-    await setDoc(doc(db, 'users', TECH2), { role: 'technician', name: 'Tec 2' });
+    const user = (role: string, companyId = C) => ({ role, companyId, name: role, active: true });
+    await setDoc(doc(db, 'users', ADMIN), user('admin'));
+    await setDoc(doc(db, 'users', TECH), user('technician'));
+    await setDoc(doc(db, 'users', TECH2), user('technician'));
+    await setDoc(doc(db, 'users', OTHER), user('technician', 'c2'));
+    await setDoc(doc(db, 'companies', C), { name: 'Empresa Demo', ownerUid: 'owner-x', reportPrefix: 'CP' });
   });
 
   const tech = env.authenticatedContext(TECH).firestore() as any;
   const tech2 = env.authenticatedContext(TECH2).firestore() as any;
   const admin = env.authenticatedContext(ADMIN).firestore() as any;
   const anon = env.unauthenticatedContext().firestore() as any;
+  const other = env.authenticatedContext(OTHER).firestore() as any;
+  const R = (db: any, id: string) => doc(db, 'companies', C, 'reports', id);
+  const reports = (db: any) => collection(db, 'companies', C, 'reports');
+  const counter = (db: any) => doc(db, 'companies', C, 'counters', 'reports');
 
   let first = '';
 
   await test('El primer reporte del año es CP-AAAA-0001', async () => {
-    first = await createReport(form('Primero'), TECH, 'CP', tech);
-    const n = (await getDoc(doc(tech, 'reports', first))).data()!.reportNumber;
+    first = await createReport(form('Primero'), TECH, 'CP', C, tech);
+    const n = (await getDoc(R(tech, first))).data()!.reportNumber;
     assert.equal(n, `CP-${new Date().getFullYear()}-0001`);
   });
 
   await test('Varios técnicos guardando a la vez reciben números distintos y seguidos', async () => {
     const ids = await Promise.all(
       ['A', 'B', 'C', 'D', 'E', 'F'].map((name, i) =>
-        i % 2 ? createReport(form(name), TECH2, 'CP', tech2) : createReport(form(name), TECH, 'CP', tech)
+        i % 2 ? createReport(form(name), TECH2, 'CP', C, tech2) : createReport(form(name), TECH, 'CP', C, tech)
       )
     );
     const nums = await Promise.all(
-      ids.map(async (id) => (await getDoc(doc(admin, 'reports', id))).data()!.reportNumber as string)
+      ids.map(async (id) => (await getDoc(R(admin, id))).data()!.reportNumber as string)
     );
     const seq = nums.map((n) => Number(n.split('-')[2])).sort((a, b) => a - b);
     assert.deepEqual(seq, [2, 3, 4, 5, 6, 7]);
@@ -104,44 +113,63 @@ const test = async (name: string, fn: () => Promise<unknown>) => {
 
   await test('Reporte con 4 fotos cabe en el límite de Firestore', async () => {
     const photo = 'data:image/jpeg;base64,' + Buffer.alloc(110_000, 7).toString('base64');
-    const id = await createReport(form('Fotos', [photo, photo, photo, photo]), TECH, 'CP', tech);
-    const data = (await getDoc(doc(tech, 'reports', id))).data()!;
+    const id = await createReport(form('Fotos', [photo, photo, photo, photo]), TECH, 'CP', C, tech);
+    const data = (await getDoc(R(tech, id))).data()!;
     assert.equal(data.photos.length, 4);
   });
 
-  await test('Sin sesión no se leen reportes', () => assertFails(getDocs(collection(anon, 'reports'))));
+  await test('Sin sesión no se leen reportes', () => assertFails(getDocs(reports(anon))));
+
+  await test('Un técnico de otra empresa no ve ni crea reportes aquí', async () => {
+    await assertFails(getDoc(R(other, first)));
+    await assertFails(createReport(form('Intruso'), OTHER, 'CP', C, other));
+  });
+
+  await test('El admin ve todos los reportes de su empresa', () => assertSucceeds(getDocs(reports(admin))));
+
+  await test('Un técnico no puede listar todos los reportes', () => assertFails(getDocs(reports(tech))));
 
   await test('Técnico no ve reportes de otro técnico', () =>
-    assertFails(getDocs(query(collection(tech2, 'reports'), where('technicianId', '==', TECH))))
+    assertFails(getDocs(query(reports(tech2), where('technicianId', '==', TECH))))
   );
 
   await test('Técnico no puede cambiar el número', () =>
-    assertFails(updateDoc(doc(tech, 'reports', first), { reportNumber: 'CP-2026-9999' }))
+    assertFails(updateDoc(R(tech, first), { reportNumber: 'CP-2026-9999' }))
   );
 
   await test('Técnico sí puede editar su borrador', () =>
-    assertSucceeds(updateDoc(doc(tech, 'reports', first), { observations: 'editado' }))
+    assertSucceeds(updateDoc(R(tech, first), { observations: 'editado' }))
   );
 
   await test('No se puede crear un reporte sin número', () =>
-    assertFails(setDoc(doc(collection(tech, 'reports')), { technicianId: TECH, status: 'draft' }))
+    assertFails(setDoc(doc(reports(tech)), { technicianId: TECH, status: 'draft' }))
+  );
+
+  await test('No se puede inventar un número sin pasar por el contador', () =>
+    assertFails(
+      setDoc(doc(reports(tech)), {
+        technicianId: TECH,
+        status: 'draft',
+        reportNumber: `CP-${new Date().getFullYear()}-0500`,
+      })
+    )
   );
 
   await test('El contador no puede retroceder', () =>
-    assertFails(setDoc(doc(tech, 'counters', 'reports'), { year: new Date().getFullYear(), last: 1 }))
+    assertFails(setDoc(counter(tech), { year: new Date().getFullYear(), last: 1 }))
   );
 
   await test('El contador no puede saltar números', () =>
-    assertFails(setDoc(doc(tech, 'counters', 'reports'), { year: new Date().getFullYear(), last: 500 }))
+    assertFails(setDoc(counter(tech), { year: new Date().getFullYear(), last: 500 }))
   );
 
   await test('Técnico no puede cambiar los datos de la empresa', () =>
-    assertFails(setDoc(doc(tech, 'settings', 'company'), { name: 'Otra' }))
+    assertFails(updateDoc(doc(tech, 'companies', C), { name: 'Otra' }))
   );
 
   await test('Admin guarda los datos de la empresa y el técnico los lee', async () => {
     await assertSucceeds(
-      setDoc(doc(admin, 'settings', 'company'), {
+      updateDoc(doc(admin, 'companies', C), {
         name: 'Empresa Demo',
         ruc: '0990000000001',
         address: 'Guayaquil',
@@ -152,25 +180,25 @@ const test = async (name: string, fn: () => Promise<unknown>) => {
         reportPrefix: 'CP',
       })
     );
-    await assertSucceeds(getDoc(doc(tech, 'settings', 'company')));
+    await assertSucceeds(getDoc(doc(tech, 'companies', C)));
   });
 
   await test('Reporte firmado: nadie lo edita, solo el admin lo borra', async () => {
-    await updateDoc(doc(tech, 'reports', first), {
+    await updateDoc(R(tech, first), {
       status: 'signed',
       technicianSignature: 'data:image/png;base64,AAAA',
       clientSignature: 'data:image/png;base64,BBBB',
     });
-    await assertFails(updateDoc(doc(tech, 'reports', first), { observations: 'x' }));
-    await assertFails(updateDoc(doc(admin, 'reports', first), { observations: 'x' }));
-    await assertFails(deleteDoc(doc(tech, 'reports', first)));
-    await assertSucceeds(deleteDoc(doc(admin, 'reports', first)));
+    await assertFails(updateDoc(R(tech, first), { observations: 'x' }));
+    await assertFails(updateDoc(R(admin, first), { observations: 'x' }));
+    await assertFails(deleteDoc(R(tech, first)));
+    await assertSucceeds(deleteDoc(R(admin, first)));
   });
 
   await test('El PDF lleva número, empresa, registro sanitario y escapa el HTML', async () => {
-    const id = await createReport(form('PDF'), TECH, 'CP', tech);
-    const report = { id, ...(await getDoc(doc(tech, 'reports', id))).data() } as any;
-    const company = (await getDoc(doc(tech, 'settings', 'company'))).data() as any;
+    const id = await createReport(form('PDF'), TECH, 'CP', C, tech);
+    const report = { id, ...(await getDoc(R(tech, id))).data() } as any;
+    const company = (await getDoc(doc(tech, 'companies', C))).data() as any;
     const html = generarPlantillaHTML(report, company);
     assert.ok(html.includes(report.reportNumber));
     assert.ok(html.includes('Empresa Demo'));

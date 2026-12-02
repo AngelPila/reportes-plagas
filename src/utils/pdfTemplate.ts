@@ -1,3 +1,4 @@
+import { formatServiceDate } from './dates';
 import { CompanyInfo, PestReport } from '../types/reports';
 
 /**
@@ -20,13 +21,7 @@ const multiline = (value: string) => esc(value).replace(/\n/g, '<br>');
 const safeImage = (src?: string) =>
   src && /^data:image\/(png|jpe?g);base64,[A-Za-z0-9+/=]+$/.test(src) ? src : '';
 
-const formatDate = (value?: string): string => {
-  if (!value) return '—';
-  // Las fechas de servicio vienen como AAAA-MM-DD: evitar que la zona horaria cambie el día
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00`) : new Date(value);
-  if (isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('es-EC', { year: 'numeric', month: 'long', day: 'numeric' });
-};
+const formatDate = (value?: string): string => formatServiceDate(value);
 
 const formatDateTime = (value?: string): string => {
   if (!value) return '—';

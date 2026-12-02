@@ -6,6 +6,9 @@ export interface PestReport {
   id: string;
   /** Número correlativo legible, ej. CP-2026-0001. Se asigna al subir el reporte. */
   reportNumber?: string;
+  /** Cliente y local de la empresa (si se eligieron de la lista) */
+  clientId?: string;
+  siteId?: string;
   clientName: string;
   clientCedula?: string;
   clientContact: string;
@@ -70,6 +73,8 @@ export interface ProductDocument {
 
 export interface ReportFormData {
   // Sección 1: Datos del Cliente
+  clientId?: string;
+  siteId?: string;
   clientName: string;
   clientCedula: string;
   clientContact: string;
@@ -93,7 +98,7 @@ export interface ReportFormData {
 }
 
 /**
- * Datos de la empresa que aparecen en el PDF (settings/company)
+ * Datos de la empresa que aparecen en el PDF (companies/{id})
  */
 export interface CompanyInfo {
   name: string;
@@ -108,18 +113,4 @@ export interface CompanyInfo {
   /** Prefijo del número de reporte, ej. "CP" */
   reportPrefix: string;
   updatedAt?: string;
-}
-
-export interface Client {
-  name: string;
-  cedula: string;
-  contact: string;
-  property?: string;
-  propertyAddress?: string;
-}
-
-export interface ClientDocument extends Client {
-  id: string;
-  createdAt: string;
-  updatedAt: string;
 }

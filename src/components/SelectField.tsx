@@ -74,7 +74,7 @@ export const SelectField: React.FC<SelectFieldProps> = ({
         <Text style={styles.arrow}>▼</Text>
       </TouchableOpacity>
 
-      {error && (
+      {!!error && (
         <Text style={[styles.error, { color: theme.colors.status.danger }]}>
           {error}
         </Text>

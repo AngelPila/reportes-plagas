@@ -12,6 +12,7 @@ import * as Network from 'expo-network';
 import { ReportFormData } from '../types/reports';
 import { createReport } from './firebase';
 import { getCachedCompany } from './companyService';
+import { getCurrentCompanyId, requireCompanyId } from './scope';
 
 const PENDING_REPORTS_KEY = '@reportes_plagas:pending_reports';
 const SYNC_STATUS_KEY = '@reportes_plagas:sync_status';
@@ -20,6 +21,8 @@ export interface PendingReport {
   id: string;
   data: ReportFormData;
   technicianId: string;
+  /** Empresa en la que se creó; se sube ahí aunque cambie la sesión */
+  companyId?: string;
   timestamp: number;
   retryCount: number;
 }
@@ -140,10 +143,11 @@ export const savePendingReport = async (
 ): Promise<string> => {
   try {
     await migrateLegacyQueue();
+    const companyId = requireCompanyId();
     const id = `offline_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
     await AsyncStorage.setItem(pendingDataKey(id), JSON.stringify(reportData));
     const index = await readIndex();
-    index.push({ id, technicianId, timestamp: Date.now(), retryCount: 0 });
+    index.push({ id, technicianId, companyId, timestamp: Date.now(), retryCount: 0 });
     await writeIndex(index);
     return id;
   } catch (error) {
@@ -178,8 +182,10 @@ const incrementRetryCount = async (reportId: string): Promise<void> => {
  */
 const syncSingleReport = async (report: PendingReport): Promise<boolean> => {
   try {
+    const companyId = report.companyId ?? getCurrentCompanyId();
+    if (!companyId) return false;
     const { reportPrefix } = await getCachedCompany();
-    await createReport(report.data, report.technicianId, reportPrefix);
+    await createReport(report.data, report.technicianId, reportPrefix, companyId);
     await removePendingReport(report.id);
     return true;
   } catch (error) {

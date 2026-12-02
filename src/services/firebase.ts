@@ -33,9 +33,17 @@ import {
   QuerySnapshot,
   runTransaction,
   connectFirestoreEmulator,
+  deleteField,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase.config';
 import { PestReport, ReportFormData } from '../types/reports';
+import { requireCompanyId } from './scope';
+
+/** Reportes de la empresa actual: companies/{id}/reports */
+const reportsCol = (db: Firestore, companyId: string = requireCompanyId()) =>
+  collection(db, 'companies', companyId, 'reports');
+const reportDoc = (db: Firestore, reportId: string, companyId: string = requireCompanyId()) =>
+  doc(db, 'companies', companyId, 'reports', reportId);
 
 // Singleton de Firebase
 let firebaseApp: FirebaseApp | null = null;
@@ -79,7 +87,8 @@ export const getDb = (): Firestore => {
 };
 
 /**
- * Reserva el siguiente número correlativo (counters/reports) y crea el
+ * Reserva el siguiente número correlativo de la empresa
+ * (companies/{id}/counters/reports) y crea el
  * reporte en la misma transacción, así dos técnicos nunca reciben el
  * mismo número. El contador se reinicia cada año: CP-2026-0001, CP-2026-0002…
  */
@@ -87,10 +96,11 @@ export const createReport = async (
   reportData: ReportFormData,
   technicianId: string,
   prefix: string = 'CP',
+  companyId: string = requireCompanyId(),
   db: Firestore = getDb()
 ): Promise<string> => {
-  const counterRef = doc(db, 'counters', 'reports');
-  const reportRef = doc(collection(db, 'reports'));
+  const counterRef = doc(db, 'companies', companyId, 'counters', 'reports');
+  const reportRef = doc(reportsCol(db, companyId));
   const now = new Date();
   const year = now.getFullYear();
 
@@ -138,7 +148,7 @@ export const createReport = async (
 export const getReportById = async (reportId: string): Promise<PestReport> => {
   try {
     const db = getDb();
-    const docRef = doc(db, 'reports', reportId);
+    const docRef = reportDoc(db, reportId);
     const docSnap = await getDoc(docRef);
 
     if (!docSnap.exists()) {
@@ -165,7 +175,7 @@ export const getReportsByTechnician = async (
 ): Promise<PestReport[]> => {
   try {
     const db = getDb();
-    const reportsCollection = collection(db, 'reports');
+    const reportsCollection = reportsCol(db);
     // Sin orderBy para evitar requerir índice compuesto
     const q = query(
       reportsCollection,
@@ -203,7 +213,7 @@ export const getReportsByTechnician = async (
 export const getAllReports = async (): Promise<PestReport[]> => {
   try {
     const db = getDb();
-    const reportsCollection = collection(db, 'reports');
+    const reportsCollection = reportsCol(db);
     // Sin orderBy para evitar requerir índice
     const q = query(reportsCollection);
 
@@ -242,18 +252,19 @@ export const updateReport = async (
 ): Promise<void> => {
   try {
     const db = getDb();
-    const docRef = doc(db, 'reports', reportId);
+    const docRef = reportDoc(db, reportId);
 
     const dataToUpdate: any = {
       ...updateData,
       updatedAt: new Date().toISOString(),
     };
 
-    // Remover campos undefined - Firebase no acepta undefined
+    // Firestore no acepta undefined. Si el reporte dejó de estar ligado a un
+    // cliente o local de la lista, se borra el vínculo anterior.
     Object.keys(dataToUpdate).forEach((key) => {
-      if (dataToUpdate[key] === undefined) {
-        delete dataToUpdate[key];
-      }
+      if (dataToUpdate[key] !== undefined) return;
+      if (key === 'clientId' || key === 'siteId') dataToUpdate[key] = deleteField();
+      else delete dataToUpdate[key];
     });
 
     await updateDoc(docRef, dataToUpdate as DocumentData);
@@ -274,7 +285,7 @@ export const signReport = async (
 ): Promise<void> => {
   const db = getDb();
   const now = new Date().toISOString();
-  await updateDoc(doc(db, 'reports', reportId), {
+  await updateDoc(reportDoc(db, reportId), {
     technicianSignature: signatures.technicianSignature,
     clientSignature: signatures.clientSignature,
     status: 'signed',
@@ -290,7 +301,7 @@ export const signReport = async (
 export const deleteReport = async (reportId: string): Promise<void> => {
   try {
     const db = getDb();
-    const docRef = doc(db, 'reports', reportId);
+    const docRef = reportDoc(db, reportId);
     await deleteDoc(docRef);
     console.log(`✅ Reporte eliminado: ${reportId}`);
   } catch (error) {
@@ -310,7 +321,7 @@ export const listenToReport = (
   callback: (report: PestReport) => void
 ): (() => void) => {
   const db = getDb();
-  const docRef = doc(db, 'reports', reportId);
+  const docRef = reportDoc(db, reportId);
 
   const unsubscribe = onSnapshot(docRef, (docSnap) => {
     if (docSnap.exists()) {
@@ -336,7 +347,7 @@ export const listenToTechnicianReports = (
   onError?: (error: Error) => void
 ): (() => void) => {
   const db = getDb();
-  const reportsCollection = collection(db, 'reports');
+  const reportsCollection = reportsCol(db);
   // Sin orderBy para evitar requerir índice compuesto
   const q = query(
     reportsCollection,
@@ -374,7 +385,7 @@ export const listenToAllReports = (
 ): (() => void) => {
   const db = getDb();
   return onSnapshot(
-    collection(db, 'reports'),
+    reportsCol(db),
     (querySnapshot) => {
       const reports = querySnapshot.docs.map(
         (d) => ({ id: d.id, ...d.data() } as PestReport)

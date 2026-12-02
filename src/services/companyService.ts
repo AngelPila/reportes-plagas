@@ -1,26 +1,18 @@
 /**
- * Datos de la empresa (settings/company).
- * Los lee cualquier usuario con sesión; solo el admin los cambia.
+ * Datos de la empresa (companies/{id}) que salen en el PDF.
  * Se guarda una copia en el teléfono para poder generar el PDF sin internet.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { getDb } from './firebase';
+import { requireCompanyId } from './scope';
 import { CompanyInfo } from '../types/reports';
+
+export { setCurrentCompanyId } from './scope';
 
 const CACHE_KEY = '@reportes_plagas:company';
 
-/**
- * Empresa del usuario con sesión. La fija SessionProvider; si está puesta,
- * los datos se leen de companies/{id} (modelo nuevo); si no, de
- * settings/company (versión anterior).
- */
-let currentCompanyId: string | null = null;
-export const setCurrentCompanyId = (id: string | null) => {
-  currentCompanyId = id;
-};
-const companyRef = () =>
-  currentCompanyId ? doc(getDb(), 'companies', currentCompanyId) : doc(getDb(), 'settings', 'company');
+const companyRef = () => doc(getDb(), 'companies', requireCompanyId());
 
 export const EMPTY_COMPANY: CompanyInfo = {
   name: '',
@@ -62,10 +54,6 @@ export const getCompany = async (): Promise<CompanyInfo> => {
 
 export const saveCompany = async (company: CompanyInfo): Promise<void> => {
   const data = { ...normalize(company), updatedAt: new Date().toISOString() };
-  if (currentCompanyId) {
-    await updateDoc(companyRef(), data);
-  } else {
-    await setDoc(companyRef(), data);
-  }
+  await updateDoc(companyRef(), data);
   await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data));
 };
