@@ -48,3 +48,6 @@ yarn-error.*
 
 # cuentas de prueba
 .cuentas
+
+# logs de emuladores de Firebase
+*-debug.log
