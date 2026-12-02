@@ -21,6 +21,8 @@ interface InputFieldProps {
   error?: string;
   disabled?: boolean;
   style?: ViewStyle;
+  secureTextEntry?: boolean;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }
 
 export const InputField: React.FC<InputFieldProps> = ({
@@ -35,6 +37,8 @@ export const InputField: React.FC<InputFieldProps> = ({
   error,
   disabled = false,
   style,
+  secureTextEntry = false,
+  autoCapitalize,
 }: InputFieldProps) => {
   const input = theme.components.input;
 
@@ -67,6 +71,12 @@ export const InputField: React.FC<InputFieldProps> = ({
         numberOfLines={numberOfLines}
         maxLength={maxLength}
         editable={!disabled}
+        secureTextEntry={secureTextEntry}
+        autoCapitalize={
+          autoCapitalize ??
+          (secureTextEntry || keyboardType === 'email-address' ? 'none' : 'sentences')
+        }
+        autoCorrect={!(secureTextEntry || keyboardType === 'email-address')}
       />
       {error && (
         <Text style={[styles.error, { color: input.errorBorderColor }]}>

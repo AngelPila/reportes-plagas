@@ -31,6 +31,8 @@ export interface PestReport {
   
   // Estado y timestamps
   status: 'draft' | 'completed' | 'signed';
+  signedAt?: string;
+  technicianId?: string;
   createdAt: string;
   updatedAt: string;
 }

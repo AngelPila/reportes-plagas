@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// Reglas de seguridad de Control de Plagas
+// - Sin sesión no se puede leer ni escribir nada.
+// - El técnico ve y edita solo sus reportes; el admin ve todos.
+// - Un reporte firmado ya no se puede editar. Solo el admin puede borrarlo.
+// - El rol "admin" solo se asigna desde la consola de Firebase.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      // Cada quien crea su propio perfil, siempre como técnico
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'technician';
+      // Puede cambiar su nombre, pero no su rol
+      allow update: if (signedIn() && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role)
+        || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /reports/{reportId} {
+      function isOwner() {
+        return signedIn() && resource.data.technicianId == request.auth.uid;
+      }
+
+      allow read: if isOwner() || isAdmin();
+
+      allow create: if signedIn()
+        && request.resource.data.technicianId == request.auth.uid
+        && request.resource.data.status == 'draft';
+
+      // Solo se edita mientras no esté firmado, y nadie cambia el dueño
+      allow update: if (isOwner() || isAdmin())
+        && resource.data.status != 'signed'
+        && request.resource.data.technicianId == resource.data.technicianId;
+
+      allow delete: if isAdmin() || (isOwner() && resource.data.status != 'signed');
+    }
+
+    // Catálogos compartidos por todo el equipo
+    match /products/{id} {
+      allow read, create, update: if signedIn();
+      allow delete: if isAdmin();
+    }
+
+    match /clients/{id} {
+      allow read, create, update: if signedIn();
+      allow delete: if isAdmin();
+    }
+  }
+}

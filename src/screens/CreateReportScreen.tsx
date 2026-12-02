@@ -39,12 +39,14 @@ interface CreateReportScreenProps {
   onCancel: () => void;
   onSaveReport: (data: ReportFormData, reportId?: string) => void;
   initialReport?: PestReport;
+  defaultTechnicianName?: string;
 }
 
 export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
   onCancel,
   onSaveReport,
   initialReport,
+  defaultTechnicianName = '',
 }) => {
   const [formData, setFormData] = useState<ReportFormData>({
     // Datos del Cliente
@@ -57,7 +59,7 @@ export const CreateReportScreen: React.FC<CreateReportScreenProps> = ({
     // Detalles del Servicio
     serviceDate: initialReport?.serviceDate || new Date().toISOString().split('T')[0],
     serviceType: initialReport?.serviceType || '',
-    technicianName: initialReport?.technicianName || '',
+    technicianName: initialReport?.technicianName || defaultTechnicianName,
 
     // Productos
     productsUsed: initialReport?.productsUsed || [],

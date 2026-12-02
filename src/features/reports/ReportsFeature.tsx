@@ -1,6 +1,11 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Alert, ActivityIndicator, BackHandler } from 'react-native';
-import { DashboardScreen, CreateReportScreen, ReportDetailScreen } from '../../screens';
+import {
+  DashboardScreen,
+  CreateReportScreen,
+  ReportDetailScreen,
+  SignatureScreen,
+} from '../../screens';
 import { ReportFormData, PestReport } from '../../types/reports';
 import { theme } from '../../theme/theme';
 import {
@@ -12,6 +17,8 @@ import {
   deleteReport,
   validateFirebaseConfig,
   listenToTechnicianReports,
+  listenToAllReports,
+  signOut,
   setupAutoSync,
   createReportWithOfflineSupport,
   descargarPDFReporte,
@@ -19,8 +26,9 @@ import {
   getSyncStatus,
   syncPendingReports,
 } from '../../services';
+import type { UserProfile } from '../../services';
 
-type AppScreen = 'dashboard' | 'createReport' | 'reportDetail';
+type AppScreen = 'dashboard' | 'createReport' | 'reportDetail' | 'sign';
 
 interface ReportFlowState {
   currentScreen: AppScreen;
@@ -32,11 +40,15 @@ interface ReportFlowState {
   isOnline: boolean;
   pendingReportsCount: number;
   refreshing: boolean;
+  saving: boolean;
 }
 
-const DEFAULT_TECHNICIAN_ID = 'tech_001'; // En producción, usar ID del usuario autenticado
+interface ReportsFeatureProps {
+  profile: UserProfile;
+}
 
-export const ReportsFeature: React.FC = () => {
+export const ReportsFeature: React.FC<ReportsFeatureProps> = ({ profile }) => {
+  const isAdmin = profile.role === 'admin';
   const [state, setState] = useState<ReportFlowState>({
     currentScreen: 'dashboard',
     selectedReportId: undefined,
@@ -47,6 +59,7 @@ export const ReportsFeature: React.FC = () => {
     isOnline: true,
     pendingReportsCount: 0,
     refreshing: false,
+    saving: false,
   });
 
   // Variables para manejar listeners de Firebase y sincronización offline
@@ -68,19 +81,26 @@ export const ReportsFeature: React.FC = () => {
         // Inicializar Firebase
         initializeFirebase();
 
-        // Cargar reportes del técnico
-        // En producción, usar el ID del usuario autenticado
-        const unsubscribe = listenToTechnicianReports(
-          DEFAULT_TECHNICIAN_ID,
-          (reports: PestReport[]) => {
-            setState((prev) => ({
-              ...prev,
-              reports,
-              loading: false,
-              error: null,
-            }));
-          }
-        );
+        // El admin ve todos los reportes; el técnico solo los suyos
+        const onReports = (reports: PestReport[]) => {
+          setState((prev) => ({
+            ...prev,
+            reports,
+            loading: false,
+            error: null,
+          }));
+        };
+        const onError = (error: Error) => {
+          console.error('Error escuchando reportes:', error);
+          setState((prev) => ({
+            ...prev,
+            loading: false,
+            error: 'No se pudieron cargar los reportes.',
+          }));
+        };
+        const unsubscribe = isAdmin
+          ? listenToAllReports(onReports, onError)
+          : listenToTechnicianReports(profile.uid, onReports, onError);
 
         // Guardar la función para dejar de escuchar
         unsubscribeRef.current = unsubscribe;
@@ -126,7 +146,7 @@ export const ReportsFeature: React.FC = () => {
         unsubscribeAutoSyncRef.current();
       }
     };
-  }, []);
+  }, [profile.uid, isAdmin]);
 
   /**
    * 📱 Manejar botón "Atrás" de Android (hardware back button)
@@ -246,7 +266,7 @@ export const ReportsFeature: React.FC = () => {
         );
       } else {
         // Modo creación: crear nuevo reporte
-        const { id, isOffline } = await createReportWithOfflineSupport(formData, DEFAULT_TECHNICIAN_ID);
+        const { id, isOffline } = await createReportWithOfflineSupport(formData, profile.uid);
         
         setState((prev) => ({
           ...prev,
@@ -286,7 +306,7 @@ export const ReportsFeature: React.FC = () => {
         [{ text: 'OK' }]
       );
     }
-  }, []);
+  }, [profile.uid]);
 
   const handleViewReport = useCallback((reportId: string) => {
     setState((prev) => ({
@@ -362,37 +382,46 @@ export const ReportsFeature: React.FC = () => {
   }, []);
 
   const handleSignReport = useCallback(() => {
-    if (state.selectedReportId) {
-      setState((prev) => ({ ...prev, loading: true }));
-
-      signReport(state.selectedReportId, 'Client Signature Data')
-        .then(() => {
-          setState((prev) => ({
-            ...prev,
-            loading: false,
-          }));
-
-          Alert.alert(
-            'Reporte Firmado',
-            'El reporte ha sido firmado correctamente en Firebase.',
-            [{ text: 'OK' }]
-          );
-        })
-        .catch((error) => {
-          setState((prev) => ({
-            ...prev,
-            loading: false,
-            error: error.message,
-          }));
-
-          Alert.alert(
-            'Error',
-            `No se pudo firmar el reporte: ${error.message}`,
-            [{ text: 'OK' }]
-          );
-        });
-    }
+    if (!state.selectedReportId) return;
+    checkConnection().then((online) => {
+      if (!online) {
+        Alert.alert(
+          'Sin conexión',
+          'Para firmar y cerrar el reporte necesitas internet. Vuelve a intentarlo cuando tengas señal.'
+        );
+        return;
+      }
+      setState((prev) => ({ ...prev, currentScreen: 'sign' }));
+    });
   }, [state.selectedReportId]);
+
+  const handleSignatureComplete = useCallback(
+    async (signatures: { technicianSignature: string; clientSignature: string }) => {
+      if (!state.selectedReportId) return;
+      setState((prev) => ({ ...prev, saving: true }));
+      try {
+        await signReport(state.selectedReportId, signatures);
+        setState((prev) => ({ ...prev, saving: false, currentScreen: 'reportDetail' }));
+        Alert.alert('Reporte firmado', 'El reporte quedó firmado y cerrado.');
+      } catch (error: any) {
+        setState((prev) => ({ ...prev, saving: false }));
+        Alert.alert('Error', `No se pudo firmar el reporte: ${error.message}`);
+      }
+    },
+    [state.selectedReportId]
+  );
+
+  const handleSignOut = useCallback(async () => {
+    const status = await getSyncStatus();
+    const warning =
+      status.pendingCount > 0
+        ? `Tienes ${status.pendingCount} reporte(s) sin subir. Si sales ahora no se subirán hasta que vuelvas a entrar con esta cuenta.`
+        : '¿Quieres cerrar sesión?';
+    Alert.alert('Cerrar sesión', warning, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Cerrar sesión', style: 'destructive', onPress: () => signOut() },
+    ]);
+  }, []);
 
   const handleExportPDF = useCallback(async () => {
     const reportToExport = state.selectedReportId
@@ -441,6 +470,9 @@ export const ReportsFeature: React.FC = () => {
           onRefresh={handleRefresh}
           onCreateReport={handleCreateReport}
           onViewReport={handleViewReport}
+          userName={profile.name}
+          isAdmin={isAdmin}
+          onSignOut={handleSignOut}
         />
       )}
 
@@ -449,6 +481,7 @@ export const ReportsFeature: React.FC = () => {
           onCancel={handleCancelReport}
           onSaveReport={handleSaveReport}
           initialReport={state.isEditing ? currentReport : undefined}
+          defaultTechnicianName={profile.name}
         />
       )}
 
@@ -460,6 +493,17 @@ export const ReportsFeature: React.FC = () => {
           onDelete={() => handleDeleteReport(state.selectedReportId || '')}
           onExportPDF={handleExportPDF}
           onBack={handleBackToDetail}
+          canDelete={isAdmin || currentReport.status !== 'signed'}
+        />
+      )}
+
+      {state.currentScreen === 'sign' && currentReport && (
+        <SignatureScreen
+          technicianName={currentReport.technicianName}
+          clientName={currentReport.clientName}
+          saving={state.saving}
+          onCancel={() => setState((prev) => ({ ...prev, currentScreen: 'reportDetail' }))}
+          onComplete={handleSignatureComplete}
         />
       )}
     </View>

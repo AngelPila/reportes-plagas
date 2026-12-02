@@ -1,5 +1,6 @@
 export {
   initializeFirebase,
+  getFirebaseApp,
   getDb,
   createReport,
   getReportById,
@@ -10,6 +11,7 @@ export {
   deleteReport,
   listenToReport,
   listenToTechnicianReports,
+  listenToAllReports,
   validateFirebaseConfig,
 } from './firebase';
 
@@ -49,3 +51,13 @@ export {
   createClient,
   clearClientsCache,
 } from './clientsService';
+
+export {
+  getFirebaseAuth,
+  loadProfile,
+  subscribeToAuth,
+  signIn,
+  signOut,
+  resetPassword,
+} from './auth';
+export type { UserProfile, UserRole } from './auth';

@@ -20,6 +20,9 @@ interface DashboardScreenProps {
   pendingReportsCount?: number;
   refreshing?: boolean;
   onRefresh?: () => void;
+  userName?: string;
+  isAdmin?: boolean;
+  onSignOut?: () => void;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -32,6 +35,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   pendingReportsCount = 0,
   refreshing = false,
   onRefresh,
+  userName,
+  isAdmin = false,
+  onSignOut,
 }) => {
 
   /**
@@ -47,9 +53,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {/* Header Section */}
       <View style={styles.headerCard}>
         <View style={styles.headerContent}>
-          <View style={styles.titleSection}>
-            <Text style={styles.title}>Panel de Control</Text>
-            <Text style={styles.subtitle}>Gestión Profesional de Servicios</Text>
+          <View style={[styles.titleSection, styles.titleRow]}>
+            <View style={styles.titleText}>
+              <Text style={styles.title}>Panel de Control</Text>
+              <Text style={styles.subtitle}>
+                {userName ? `${userName}${isAdmin ? ' · Administrador' : ''}` : 'Gestión de servicios'}
+              </Text>
+            </View>
+            {onSignOut && (
+              <TouchableOpacity onPress={onSignOut} style={styles.signOut} hitSlop={8}>
+                <Text style={styles.signOutText}>Salir</Text>
+              </TouchableOpacity>
+            )}
           </View>
           
           {/* Stats Bar */}
@@ -186,6 +201,24 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
     paddingBottom: theme.spacing.md,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: theme.spacing.md,
+  },
+  titleText: {
+    flex: 1,
+  },
+  signOut: {
+    paddingVertical: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+  },
+  signOutText: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: '600',
   },
   title: {
     fontSize: theme.typography.sizes['2xl'],

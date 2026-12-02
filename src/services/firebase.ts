@@ -11,6 +11,8 @@
 
 import {
   initializeApp,
+  getApps,
+  getApp,
   FirebaseApp,
 } from 'firebase/app';
 import {
@@ -38,13 +40,21 @@ let firebaseApp: FirebaseApp | null = null;
 let db: Firestore | null = null;
 
 /**
- * Inicializa Firebase (se ejecuta una sola vez)
+ * Devuelve la app de Firebase (la crea una sola vez)
+ */
+export const getFirebaseApp = (): FirebaseApp => {
+  if (!firebaseApp) {
+    firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  }
+  return firebaseApp;
+};
+
+/**
+ * Inicializa Firestore (se ejecuta una sola vez)
  */
 export const initializeFirebase = (): Firestore => {
   if (!db) {
-    firebaseApp = initializeApp(firebaseConfig);
-    db = getFirestore(firebaseApp);
-    console.log('✅ Firebase inicializado correctamente');
+    db = getFirestore(getFirebaseApp());
   }
   return db;
 };
@@ -67,7 +77,7 @@ export const getDb = (): Firestore => {
  */
 export const createReport = async (
   reportData: ReportFormData,
-  technicianId: string = 'anonymous'
+  technicianId: string
 ): Promise<string> => {
   try {
     const db = getDb();
@@ -237,23 +247,22 @@ export const updateReport = async (
 };
 
 /**
- * Firma un reporte y cambia su estado a "signed"
- * @param reportId - ID del reporte
- * @param clientSignature - Datos de la firma del cliente
+ * Firma un reporte: guarda las firmas (imágenes PNG en base64) y lo bloquea.
+ * Una vez firmado, las reglas de Firestore impiden editarlo.
  */
 export const signReport = async (
   reportId: string,
-  clientSignature: string
+  signatures: { technicianSignature: string; clientSignature: string }
 ): Promise<void> => {
-  try {
-    await updateReport(reportId, {
-      clientSignature,
-      status: 'signed' as const,
-    });
-  } catch (error) {
-    console.error('❌ Error firmando reporte:', error);
-    throw error;
-  }
+  const db = getDb();
+  const now = new Date().toISOString();
+  await updateDoc(doc(db, 'reports', reportId), {
+    technicianSignature: signatures.technicianSignature,
+    clientSignature: signatures.clientSignature,
+    status: 'signed',
+    signedAt: now,
+    updatedAt: now,
+  });
 };
 
 /**
@@ -305,7 +314,8 @@ export const listenToReport = (
  */
 export const listenToTechnicianReports = (
   technicianId: string,
-  callback: (reports: PestReport[]) => void
+  callback: (reports: PestReport[]) => void,
+  onError?: (error: Error) => void
 ): (() => void) => {
   const db = getDb();
   const reportsCollection = collection(db, 'reports');
@@ -332,9 +342,32 @@ export const listenToTechnicianReports = (
     });
 
     callback(reports);
-  });
+  }, onError);
 
   return unsubscribe;
+};
+
+/**
+ * Escucha todos los reportes (solo administradores)
+ */
+export const listenToAllReports = (
+  callback: (reports: PestReport[]) => void,
+  onError?: (error: Error) => void
+): (() => void) => {
+  const db = getDb();
+  return onSnapshot(
+    collection(db, 'reports'),
+    (querySnapshot) => {
+      const reports = querySnapshot.docs.map(
+        (d) => ({ id: d.id, ...d.data() } as PestReport)
+      );
+      reports.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      callback(reports);
+    },
+    onError
+  );
 };
 
 /**

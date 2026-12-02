@@ -42,3 +42,9 @@ yarn-error.*
 
 
 .env
+
+# IDE
+.idea/
+
+# cuentas de prueba
+.cuentas

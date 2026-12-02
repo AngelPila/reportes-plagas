@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, BackHandler, Image } from 'react-native';
 import {
   ScreenContainer,
   PrimaryButton,
@@ -16,6 +16,7 @@ interface ReportDetailScreenProps {
   onDelete: () => void;
   onExportPDF: () => void;
   onBack: () => void;
+  canDelete?: boolean;
 }
 
 export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
@@ -25,7 +26,9 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
   onDelete,
   onExportPDF,
   onBack,
+  canDelete = true,
 }) => {
+  const isSigned = report.status === 'signed';
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('es-ES', {
       year: 'numeric',
@@ -78,9 +81,7 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
               },
             ]}
           >
-            {report.status === 'signed'
-              ? 'Firmado'
-              : 'Pendiente de firma'}
+            {isSigned ? 'Firmado' : 'Pendiente de firma'}
           </Text>
         </View>
       </View>
@@ -166,19 +167,33 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
 
         {/* FIRMAS */}
         <SectionContainer title="Firmas">
-          <View style={styles.signatureArea}>
-            {report.clientSignature ? (
-              <View>
-                <Text style={styles.signatureLabel}>
-                  Cliente (Firmado)
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles.pendingSignature}>
-                Cliente: Pendiente de firma
-              </Text>
-            )}
-          </View>
+          {isSigned ? (
+            <View style={styles.signatureRow}>
+              {[
+                { label: 'Técnico', name: report.technicianName, img: report.technicianSignature },
+                { label: 'Cliente', name: report.clientName, img: report.clientSignature },
+              ].map((s) => (
+                <View key={s.label} style={styles.signatureBox}>
+                  {s.img && s.img.startsWith('data:image') ? (
+                    <Image source={{ uri: s.img }} style={styles.signatureImage} resizeMode="contain" />
+                  ) : (
+                    <View style={styles.signatureImage} />
+                  )}
+                  <Text style={styles.signatureLabel}>{s.label}</Text>
+                  <Text style={styles.signatureName}>{s.name}</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.pendingSignature}>
+              Falta la firma del técnico y del cliente
+            </Text>
+          )}
+          {isSigned && report.signedAt && (
+            <Text style={styles.signedAt}>
+              Firmado el {new Date(report.signedAt).toLocaleString('es-EC')}
+            </Text>
+          )}
         </SectionContainer>
 
         <View style={styles.spacer} />
@@ -186,38 +201,28 @@ export const ReportDetailScreen: React.FC<ReportDetailScreenProps> = ({
 
       {/* ACCIONES INFERIORES */}
       <View style={styles.actions}>
-        <View style={styles.actionRow}>
+        {isSigned ? (
+          <>
+            <PrimaryButton label="Exportar PDF" onPress={onExportPDF} style={styles.fullButton} />
+            <SecondaryButton label="Atrás" onPress={onBack} style={styles.fullButton} />
+          </>
+        ) : (
+          <>
+            <PrimaryButton label="Firmar" onPress={onSign} style={styles.fullButton} />
+            <View style={styles.actionRow}>
+              <SecondaryButton label="Editar" onPress={onEdit} style={styles.halfButton} />
+              <SecondaryButton label="Exportar PDF" onPress={onExportPDF} style={styles.halfButton} />
+            </View>
+            <SecondaryButton label="Atrás" onPress={onBack} style={styles.fullButton} />
+          </>
+        )}
+        {canDelete && (
           <SecondaryButton
-            label="Atrás"
-            onPress={onBack}
-            style={styles.halfButton}
-          />
-          <SecondaryButton
-            label="Editar"
-            onPress={onEdit}
-            style={styles.halfButton}
-          />
-        </View>
-        
-        <PrimaryButton
-          label="Exportar PDF"
-          onPress={onExportPDF}
-          style={styles.fullButton}
-        />
-        
-        {report.status !== 'signed' && (
-          <PrimaryButton
-            label="Firmar y Guardar"
-            onPress={onSign}
-            style={styles.fullButton}
+            label="Eliminar reporte"
+            onPress={onDelete}
+            style={styles.deleteButton}
           />
         )}
-        
-        <SecondaryButton
-          label="Eliminar Reporte"
-          onPress={onDelete}
-          style={styles.deleteButton}
-        />
       </View>
     </ScreenContainer>
   );
@@ -284,13 +289,35 @@ const styles = StyleSheet.create({
     color: theme.colors.neutral.dark,
     marginBottom: theme.spacing.xs,
   },
-  signatureArea: {
-    paddingVertical: theme.spacing.md,
+  signatureRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.md,
+  },
+  signatureBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  signatureImage: {
+    width: '100%',
+    height: 90,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.neutral.darker,
+    marginBottom: theme.spacing.xs,
   },
   signatureLabel: {
-    fontSize: theme.typography.sizes.base,
+    fontSize: theme.typography.sizes.sm,
     fontWeight: '600',
-    color: theme.colors.status.success,
+    color: theme.colors.neutral.darker,
+  },
+  signatureName: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.neutral.dark,
+    textAlign: 'center',
+  },
+  signedAt: {
+    fontSize: theme.typography.sizes.sm,
+    color: theme.colors.neutral.dark,
+    marginTop: theme.spacing.md,
   },
   pendingSignature: {
     fontSize: theme.typography.sizes.base,
